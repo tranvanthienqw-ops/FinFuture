@@ -1,0 +1,22 @@
+# Environment files and secrets
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+
+# Dependencies and generated build output
+**/node_modules/
+**/.next/
+**/dist/
+**/out/
+**/coverage/
+
+# Local safety backup (contains a copy of local environment configuration)
+/_backup_before_auth_20261203/
+
+# Local agent state
+.claude/
+*.log
+.DS_Store
+Thumbs.db
+
