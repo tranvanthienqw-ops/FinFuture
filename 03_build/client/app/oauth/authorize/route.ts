@@ -1,0 +1,131 @@
+import { NextResponse } from "next/server";
+import dbConnect from "@/lib/mongodb";
+import { getAuthenticatedUserId } from "@/lib/auth";
+import OAuthClient from "@/models/OAuthClient";
+import OAuthAuthorizationCode from "@/models/OAuthAuthorizationCode";
+import User from "@/models/User";
+import {
+  FINFUTURE_ORIGIN,
+  MCP_RESOURCE,
+  MCP_SCOPE,
+  MCP_WRITE_SCOPE,
+  randomOpaqueToken,
+  sha256
+} from "@/lib/mcp-oauth";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type AuthorizationRequest = {
+  client_id: string;
+  redirect_uri: string;
+  state: string;
+  resource: string;
+  scope: string;
+  code_challenge: string;
+  code_challenge_method: string;
+};
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[character] || character);
+}
+
+function readParams(source: URLSearchParams | FormData): AuthorizationRequest {
+  const read = (key: string) => String(source.get(key) || "");
+  return {
+    client_id: read("client_id"),
+    redirect_uri: read("redirect_uri"),
+    state: read("state"),
+    resource: read("resource"),
+    scope: read("scope"),
+    code_challenge: read("code_challenge"),
+    code_challenge_method: read("code_challenge_method")
+  };
+}
+
+function loginRedirect(req: Request, params: AuthorizationRequest) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries({ ...params, response_type: "code" })) query.set(key, value);
+  const returnTo = "/oauth/authorize?" + query.toString();
+  return NextResponse.redirect(new URL("/login?returnTo=" + encodeURIComponent(returnTo), req.url));
+}
+
+function errorPage(message: string, status = 400) {
+  const body = `<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FinFuture Copilot</title><body style="margin:0;background:#0f172a;color:#e5edf8;font:16px system-ui;display:grid;min-height:100vh;place-items:center"><main style="max-width:480px;padding:28px;border:1px solid #334155;border-radius:18px;background:#172338"><h1 style="margin-top:0">Không thể kết nối FinFuture</h1><p>${escapeHtml(message)}</p><a style="color:#9ab6ff" href="/">Quay lại FinFuture</a></main></body></html>`;
+  return new NextResponse(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+async function validateRequest(params: AuthorizationRequest) {
+  if (!params.client_id || !params.redirect_uri || !params.state ||
+      params.resource !== MCP_RESOURCE || params.scope.split(/\s+/).indexOf(MCP_SCOPE) === -1 ||
+      params.scope.split(/\s+/).some((scope) => ![MCP_SCOPE, MCP_WRITE_SCOPE].includes(scope)) ||
+      params.code_challenge_method !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(params.code_challenge)) {
+    return null;
+  }
+  await dbConnect();
+  const client = await OAuthClient.findOne({ client_id: params.client_id }).lean();
+  if (!client || !client.redirect_uris.includes(params.redirect_uri)) return null;
+  return client;
+}
+
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+  const params = readParams(url.searchParams);
+  if (!await getAuthenticatedUserId()) return loginRedirect(req, params);
+
+  const client = await validateRequest(params);
+  if (!client) return errorPage("Yêu cầu cấp quyền không hợp lệ hoặc ứng dụng không được đăng ký.");
+
+  const userId = await getAuthenticatedUserId();
+  const user = userId ? await User.findById(userId).select("username email").lean() : null;
+  if (!user) return errorPage("Không tìm thấy tài khoản FinFuture. Hãy đăng nhập lại.", 401);
+
+  const hiddenFields = Object.entries({ ...params, response_type: "code" })
+    .map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`)
+    .join("");
+  const name = escapeHtml(client.client_name || "ChatGPT");
+  const username = escapeHtml(user.username || "Tài khoản FinFuture");
+  const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Kết nối FinFuture Copilot</title></head><body style="margin:0;min-height:100vh;display:grid;place-items:center;padding:18px;box-sizing:border-box;background:#0f172a;color:#e5edf8;font:16px system-ui"><main style="width:100%;max-width:480px;box-sizing:border-box;padding:26px;border:1px solid #334155;border-radius:20px;background:#172338;box-shadow:0 16px 40px #0005"><div style="font-size:12px;font-weight:800;letter-spacing:.14em;color:#91aaff">FINFUTURE COPILOT</div><h1 style="font-size:25px;margin:10px 0">Kết nối tài khoản tài chính?</h1><p style="color:#bac7db;line-height:1.6"><b style="color:#fff">${name}</b> muốn đọc dữ liệu tài chính trong tài khoản FinFuture của bạn.</p><div style="padding:14px;border-radius:13px;background:#101c30;border:1px solid #34445d"><div style="font-size:12px;color:#9aacc6">TÀI KHOẢN</div><b>${username}</b><div style="margin-top:14px;font-size:12px;color:#9aacc6">QUYỀN ĐƯỢC CẤP</div><ul style="margin:8px 0 0;padding-left:20px;line-height:1.8"><li>Xem số dư các ví</li><li>Xem giao dịch và phân tích thu chi</li><li>Xem ngân sách và kế hoạch tiết kiệm</li><li>Tạo hoặc sửa dữ liệu sau khi bạn xác nhận từng thao tác</li></ul><p style="margin:12px 0 0;font-size:12px;color:#9aacc6">Mỗi thay đổi đều cần xem trước và xác nhận riêng. Copilot không tự ý thực hiện giao dịch hoặc chuyển tiền.</p></div><form method="post" action="/oauth/authorize" style="display:flex;gap:10px;margin-top:20px">${hiddenFields}<button name="decision" value="deny" style="flex:1;padding:13px;border:1px solid #475569;border-radius:12px;background:transparent;color:#d3deed;font-weight:700">Từ chối</button><button name="decision" value="allow" style="flex:1;padding:13px;border:0;border-radius:12px;background:#3968d8;color:white;font-weight:800">Cho phép kết nối</button></form><p style="margin:16px 0 0;text-align:center;color:#8092ad;font-size:11px">Bạn có thể ngắt kết nối bất kỳ lúc nào bằng cách thu hồi quyền ứng dụng.</p></main></body></html>`;
+  return new NextResponse(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+export async function POST(req: Request) {
+  try {
+    const form = await req.formData();
+    const params = readParams(form);
+    const decision = String(form.get("decision") || "deny");
+    const userId = await getAuthenticatedUserId();
+    if (!userId) return loginRedirect(req, params);
+
+    const client = await validateRequest(params);
+    if (!client) return errorPage("Yêu cầu cấp quyền không hợp lệ hoặc ứng dụng không được đăng ký.");
+
+    const redirectTo = new URL(params.redirect_uri);
+    if (decision !== "allow") {
+      redirectTo.searchParams.set("error", "access_denied");
+      redirectTo.searchParams.set("state", params.state);
+      return NextResponse.redirect(redirectTo);
+    }
+
+    const code = randomOpaqueToken(32);
+    await OAuthAuthorizationCode.create({
+      code_hash: sha256(code),
+      client_id: params.client_id,
+      user_id: userId,
+      redirect_uri: params.redirect_uri,
+      code_challenge: params.code_challenge,
+      scope: params.scope.split(/\s+/).filter((scope) => [MCP_SCOPE, MCP_WRITE_SCOPE].includes(scope)).join(" "),
+      resource: MCP_RESOURCE,
+      expires_at: new Date(Date.now() + 90 * 1000)
+    });
+
+    redirectTo.searchParams.set("code", code);
+    redirectTo.searchParams.set("state", params.state);
+    return NextResponse.redirect(redirectTo);
+  } catch (error) {
+    console.error("OAuth authorization failed:", error);
+    return errorPage("Không thể hoàn tất việc cấp quyền. Vui lòng thử lại.", 500);
+  }
+}
