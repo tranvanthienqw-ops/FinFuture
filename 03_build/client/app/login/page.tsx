@@ -28,8 +28,13 @@ export default function LoginPage() {
         throw new Error("Đăng nhập chưa tạo được phiên làm việc. Vui lòng thử lại.");
       }
 
+      // Resume an OAuth authorization request after login, otherwise open the dashboard.
+      const returnTo = new URLSearchParams(window.location.search).get("returnTo");
+      const safeReturnTo = returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")
+        ? returnTo
+        : "/";
       // Force a fresh AuthShell mount so it re-reads the newly issued cookie.
-      window.location.replace("/");
+      window.location.replace(safeReturnTo);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không thể đăng nhập");
     } finally {

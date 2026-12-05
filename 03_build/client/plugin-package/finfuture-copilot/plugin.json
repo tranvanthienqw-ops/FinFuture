@@ -1,0 +1,27 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "finfuture-copilot",
+  "version": "1.0.1",
+  "description": "Private FinFuture finance copilot with read access and per-action confirmed finance management.",
+  "author": { "name": "FinFuture" },
+  "keywords": ["finance", "personal-finance", "budget", "transactions", "savings", "Vietnam"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "FinFuture Copilot",
+        "shortDescription": "FinFuture finance copilot",
+        "longDescription": "Kết nối an toàn với tài khoản FinFuture để xem số dư ví, lịch sử giao dịch, ngân sách, tiết kiệm và phân tích thu chi. Hỗ trợ tạo, sửa và xóa một số dữ liệu sau khi bạn xem trước và xác nhận từng thao tác. Quyền đọc và quyền ghi được tách riêng; không tự ý chuyển tiền hoặc thực hiện hành động tài chính bên ngoài.",
+        "developerName": "FinFuture",
+        "category": "Finance",
+        "capabilities": ["Finance", "Interactive"],
+        "defaultPrompt": [
+          "Phân tích tổng quan tài chính FinFuture của tôi tháng này.",
+          "Tìm các khoản chi lớn và đề xuất cách tối ưu ngân sách.",
+          "Kiểm tra các ngân sách và kế hoạch tiết kiệm sắp tới."
+        ],
+        "logo": "assets/finfuture-icon.svg",
+        "composerIcon": "assets/finfuture-icon.svg"
+      }
+    }
+  }
+}
