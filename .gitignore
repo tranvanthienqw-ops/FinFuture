@@ -13,10 +13,12 @@
 
 # Local safety backup (contains a copy of local environment configuration)
 /_backup_before_auth_20261203/
+/_backup_budget_fix_20261203/
 
 # Local agent state
 .claude/
 *.log
 .DS_Store
 Thumbs.db
-
+/_backup_balance_accounting_20261203/
+*.tsbuildinfo

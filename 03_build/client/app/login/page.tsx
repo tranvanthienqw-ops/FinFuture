@@ -2,10 +2,8 @@
 
 import { FormEvent, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -23,8 +21,15 @@ export default function LoginPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Đăng nhập thất bại");
-      router.replace("/");
-      router.refresh();
+
+      // Confirm the session cookie was stored before entering the protected app.
+      const sessionResponse = await fetch("/api/auth/me", { cache: "no-store" });
+      if (!sessionResponse.ok) {
+        throw new Error("Đăng nhập chưa tạo được phiên làm việc. Vui lòng thử lại.");
+      }
+
+      // Force a fresh AuthShell mount so it re-reads the newly issued cookie.
+      window.location.replace("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không thể đăng nhập");
     } finally {

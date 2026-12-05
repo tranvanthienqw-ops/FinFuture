@@ -1,52 +1,208 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
-import Link from 'next/link';
+import React, { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import QuickTransactionForm from "./components/QuickTransactionForm";
+import DashboardManagementCards from "./components/DashboardManagementCards";
+import { readDashboardCache, writeDashboardCache } from "../lib/dashboard-cache";
+import { emitAppSignal } from "../lib/app-signals";
+
+const FinanceCalendar = dynamic(() => import("./components/FinanceCalendar"), {
+  loading: () => <div className="ff-calendar-loading" aria-live="polite">Đang tải lịch tài chính...</div>,
+});
+
+const money = (value: number) =>
+  new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(value || 0) + " ₫";
+
+const monthLabel = (date: Date) =>
+  date.toLocaleDateString("vi-VN", { month: "short" }).replace(".", "");
+
+function Icon({ name }: { name: "wallet" | "up" | "down" | "plus" | "arrow" | "spark" }) {
+  const paths: Record<string, React.ReactNode> = {
+    wallet: <><rect x="3" y="6" width="18" height="14" rx="3" /><path d="M3 10h18M16 15h2" /><path d="M7 6V4h11" /></>,
+    up: <><path d="m5 12 7-7 7 7M12 5v14" /></>,
+    down: <><path d="m5 12 7 7 7-7M12 19V5" /></>,
+    plus: <><path d="M12 5v14M5 12h14" /></>,
+    arrow: <><path d="M5 12h14M13 6l6 6-6 6" /></>,
+    spark: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" /><path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" /></>,
+  };
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
 
 export default function Home() {
   const [wallets, setWallets] = useState<any[]>([]);
   const [transactions, setTransactions] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [budgets, setBudgets] = useState<any[]>([]);
+  const [savings, setSavings] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [newWallet, setNewWallet] = useState({ name: '', type: 'Cash', balance: '' });
-  const [activeTab, setActiveTab] = useState<'overview' | 'wallets' | 'transactions'>('overview');
-
+  const [deletingWalletId, setDeletingWalletId] = useState<string | null>(null);
+  const [newWallet, setNewWallet] = useState({ name: "", type: "Cash", balance: "" });
+  const [activeTab, setActiveTab] = useState<"overview" | "wallets" | "calendar">("overview");
+  const [period, setPeriod] = useState<"month" | "3m" | "6m" | "year" | "all">("month");
+  const [hideBalance, setHideBalance] = useState(false);
+  const [showGettingStarted, setShowGettingStarted] = useState(true);
+  const [advancedFeatures, setAdvancedFeatures] = useState(false);
+  const [cacheReady, setCacheReady] = useState(false);
 
   useEffect(() => {
-    fetchAllData();
+    setShowGettingStarted(window.localStorage.getItem("finfuture_onboarding_dismissed") !== "1");
+    let active = true;
+    const userId = window.localStorage.getItem("finfuture_user_id");
+    const cacheKey = userId ? `finfuture_dashboard_cache_v1:${userId}` : null;
+    let hasCache = false;
+
+    // Show this account's last snapshot immediately while fresh data loads.
+    if (cacheKey) {
+      try {
+        const cached = window.localStorage.getItem(cacheKey);
+        if (cached) {
+          const snapshot = JSON.parse(cached);
+          const age = Date.now() - Number(snapshot.savedAt || 0);
+          if (age >= 0 && age < 7 * 24 * 60 * 60 * 1000) {
+            setWallets(Array.isArray(snapshot.wallets) ? snapshot.wallets : []);
+            setTransactions(Array.isArray(snapshot.transactions) ? snapshot.transactions : []);
+            hasCache = true;
+            setLoading(false);
+          }
+        }
+      } catch {
+        window.localStorage.removeItem(cacheKey);
+      }
+    }
+
+    async function loadInitialData() {
+      try {
+        // IndexedDB is the durable per-account cache; localStorage remains the instant fallback.
+        if (cacheKey && !hasCache) {
+          try {
+            const snapshot = await readDashboardCache(userId!);
+            const age = Date.now() - Number(snapshot?.savedAt || 0);
+            if (snapshot && age >= 0 && age < 7 * 24 * 60 * 60 * 1000 && active) {
+              setWallets(Array.isArray(snapshot.wallets) ? snapshot.wallets : []);
+              setTransactions(Array.isArray(snapshot.transactions) ? snapshot.transactions : []);
+              hasCache = true;
+              setLoading(false);
+            }
+          } catch { /* IndexedDB may be unavailable; network remains authoritative. */ }
+        }
+        const [preferencesResponse, transactionResponse, walletResponse] = await Promise.all([
+          fetch("/api/user/preferences", { cache: "no-store" }),
+          fetch("/api/transactions", { cache: "no-store" }),
+          fetch("/api/wallets", { cache: "no-store" })
+        ]);
+        const [preferences, transactionData, walletData] = await Promise.all([
+          preferencesResponse.ok ? preferencesResponse.json() : null,
+          transactionResponse.ok ? transactionResponse.json() : [],
+          walletResponse.ok ? walletResponse.json() : []
+        ]);
+        if (!active) return;
+        const enabled = preferences?.advancedFeatures === true;
+        const safeTransactions = Array.isArray(transactionData) ? transactionData : [];
+        const safeWallets = Array.isArray(walletData) ? walletData : [];
+        setAdvancedFeatures(enabled);
+        setTransactions(safeTransactions);
+        setWallets(safeWallets);
+        // Render the dashboard as soon as its core data is ready.
+        // Secondary budget/category data can finish loading in the background.
+        if (!hasCache) setLoading(false);
+
+        if (cacheKey) {
+          try {
+            const snapshot = {
+              savedAt: Date.now(),
+              wallets: safeWallets.map((wallet: any) => ({
+                _id: wallet._id, name: wallet.name, balance: wallet.balance,
+                opening_balance: wallet.opening_balance, createdAt: wallet.createdAt
+              })),
+              transactions: safeTransactions.slice(0, 1000).map((tx: any) => ({
+                _id: tx._id, amount: tx.amount, date: tx.date, type: tx.type,
+                category: tx.category, description: tx.description
+              }))
+            };
+            window.localStorage.setItem(cacheKey, JSON.stringify(snapshot));
+            if (userId) void writeDashboardCache(userId, snapshot).catch(() => {});
+          } catch { /* Storage can be unavailable or full; live data still works. */ }
+        }
+
+        const [categoryResponse, savingsResponse] = await Promise.all([
+          fetch("/api/categories", { cache: "no-store" }),
+          fetch("/api/savings", { cache: "no-store" })
+        ]);
+        const [categoryData, savingsData] = await Promise.all([
+          categoryResponse.ok ? categoryResponse.json() : [],
+          savingsResponse.ok ? savingsResponse.json() : []
+        ]);
+        if (!active) return;
+        setCategories(Array.isArray(categoryData) ? categoryData : []);
+        setSavings(Array.isArray(savingsData) ? savingsData : []);
+
+        if (enabled) {
+          const budgetResponse = await fetch("/api/budgets", { cache: "no-store" });
+          const budgetData = budgetResponse.ok ? await budgetResponse.json() : [];
+          if (!active) return;
+          setBudgets(Array.isArray(budgetData) ? budgetData : []);
+        }
+      } catch {
+        if (active && !hasCache) setError("Không thể tải dữ liệu. Vui lòng thử lại.");
+      } finally {
+        if (active) {
+          setCacheReady(true);
+          if (!hasCache) setLoading(false);
+        }
+      }
+    }
+    void loadInitialData();
+    return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!cacheReady) return;
+    const userId = window.localStorage.getItem("finfuture_user_id");
+    if (!userId) return;
+    try {
+      const snapshot = {
+        savedAt: Date.now(),
+        wallets: wallets.map((wallet: any) => ({
+          _id: wallet._id, name: wallet.name, balance: wallet.balance,
+          opening_balance: wallet.opening_balance, createdAt: wallet.createdAt
+        })),
+        transactions: transactions.slice(0, 1000).map((tx: any) => ({
+          _id: tx._id, amount: tx.amount, date: tx.date, type: tx.type,
+          category: tx.category, description: tx.description
+        }))
+      };
+      window.localStorage.setItem(`finfuture_dashboard_cache_v1:${userId}`, JSON.stringify(snapshot));
+      void writeDashboardCache(userId, snapshot).catch(() => {});
+    } catch { /* Storage can be unavailable or full; live data still works. */ }
+  }, [cacheReady, wallets, transactions]);
+
+  function dismissGettingStarted() {
+    window.localStorage.setItem("finfuture_onboarding_dismissed", "1");
+    setShowGettingStarted(false);
+  }
+
+
 
   async function fetchAllData() {
     try {
       setError(null);
-      const [walletsRes, transactionsRes, categoriesRes, budgetsRes] = await Promise.all([
-        fetch(`/api/wallets`, {  }),
-        fetch(`/api/transactions`, {  }),
-        fetch(`/api/categories`, {  }),
-        fetch(`/api/budgets`, {  })
+      const responses = await Promise.all([
+        fetch("/api/wallets"), fetch("/api/transactions"),
+        fetch("/api/categories"), fetch("/api/budgets"), fetch("/api/savings")
       ]);
-
-      if (!walletsRes.ok) throw new Error('Failed to load wallets');
-      if (!transactionsRes.ok) throw new Error('Failed to load transactions');
-      if (!categoriesRes.ok) throw new Error('Failed to load categories');
-      if (!budgetsRes.ok) throw new Error('Failed to load budgets');
-
-      const [walletsData, transactionsData, categoriesData, budgetsData] = await Promise.all([
-        walletsRes.json(),
-        transactionsRes.json(),
-        categoriesRes.json(),
-        budgetsRes.json()
-      ]);
-
-      setWallets(walletsData);
-      setTransactions(transactionsData);
-      setCategories(categoriesData);
-      setBudgets(budgetsData);
+      if (responses.some((response) => !response.ok)) throw new Error("Không thể tải dữ liệu. Vui lòng tải lại trang.");
+      const [walletData, transactionData, categoryData, budgetData, savingsData] = await Promise.all(responses.map((response) => response.json()));
+      setWallets(walletData);
+      setTransactions(transactionData);
+      setCategories(categoryData);
+      setBudgets(budgetData);
+      setSavings(savingsData);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
+      setError(err instanceof Error ? err.message : "Đã xảy ra lỗi.");
     } finally {
       setLoading(false);
     }
@@ -56,338 +212,321 @@ export default function Home() {
     e.preventDefault();
     setSubmitError(null);
     try {
-      const res = await fetch(`/api/wallets`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: newWallet.name,
-          type: newWallet.type,
-          balance: Number(newWallet.balance) || 0
-        })
+      const response = await fetch("/api/wallets", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newWallet.name, type: newWallet.type, balance: Number(newWallet.balance) || 0 })
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.message || 'Failed to add wallet');
-      }
-      setWallets([...wallets, data]);
-      setNewWallet({ name: '', type: 'Cash', balance: '' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Không thể thêm ví.");
+      emitAppSignal({ domain: "wallet", action: "created", walletId: data?._id });
+      setWallets((current) => [...current, data]);
+      setNewWallet({ name: "", type: "Cash", balance: "" });
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Unknown error');
+      setSubmitError(err instanceof Error ? err.message : "Đã xảy ra lỗi.");
     }
   }
 
-  // Calculate totals
-  const totalBalance = wallets.reduce((sum, w) => sum + (w.balance || 0), 0);
-  const totalIncome = transactions.filter(t => t.type === 'Income').reduce((sum, t) => sum + t.amount, 0);
-  const totalExpense = transactions.filter(t => t.type === 'Expense').reduce((sum, t) => sum + t.amount, 0);
-  const recentTransactions = [...transactions].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 5);
+  async function deleteWallet(wallet: any) {
+    if (!window.confirm(`Bạn có chắc muốn xoá ví "${wallet.name}"? Thao tác này không thể hoàn tác.`)) return;
+    setSubmitError(null);
+    setDeletingWalletId(wallet._id);
+    try {
+      const response = await fetch(`/api/wallets/${wallet._id}`, { method: "DELETE" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Không thể xoá ví.");
+      emitAppSignal({ domain: "wallet", action: "deleted", walletId: wallet._id });
+      setWallets((current) => current.filter((item) => item._id !== wallet._id));
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "Không thể xoá ví.");
+    } finally {
+      setDeletingWalletId(null);
+    }
+  }
+
+  const totalBalance = wallets.reduce((sum, wallet) => sum + Number(wallet.balance || 0), 0);
+  const periodTransactions = useMemo(() => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    if (period === "3m") start.setMonth(now.getMonth() - 2);
+    if (period === "6m") start.setMonth(now.getMonth() - 5);
+    if (period === "year") start.setMonth(0, 1);
+    if (period === "all") return transactions;
+    return transactions.filter((tx) => new Date(tx.date) >= start && new Date(tx.date) <= now);
+  }, [transactions, period]);
+  const totalIncome = periodTransactions.filter((tx) => tx.type === "Income").reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
+  const totalExpense = periodTransactions.filter((tx) => tx.type === "Expense").reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
+  const netCashflow = totalIncome - totalExpense;
+  const savingsRate = totalIncome > 0 ? Math.round((netCashflow / totalIncome) * 100) : 0;
+  const expenseByCategory = periodTransactions.filter((tx) => tx.type === "Expense").reduce((map: Record<string, number>, tx) => {
+    const key = tx.category || "Khác";
+    map[key] = (map[key] || 0) + Number(tx.amount || 0);
+    return map;
+  }, {});
+  const topExpense = Object.entries(expenseByCategory).sort((a, b) => b[1] - a[1])[0];
+  const recentTransactions = useMemo(
+    () => [...transactions].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 6),
+    [transactions]
+  );
+
+  const monthlyFlow = useMemo(() => {
+    const now = new Date();
+    return Array.from({ length: 6 }, (_, index) => {
+      const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
+      const monthTransactions = transactions.filter((tx) => {
+        const txDate = new Date(tx.date);
+        return txDate.getFullYear() === date.getFullYear() && txDate.getMonth() === date.getMonth();
+      });
+      return {
+        label: monthLabel(date),
+        income: monthTransactions.filter((tx) => tx.type === "Income").reduce((sum, tx) => sum + Number(tx.amount || 0), 0),
+        expense: monthTransactions.filter((tx) => tx.type === "Expense").reduce((sum, tx) => sum + Number(tx.amount || 0), 0),
+        current: date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear(),
+      };
+    });
+  }, [transactions]);
+
+  const assetHistory = useMemo(() => {
+    const now = new Date();
+    return Array.from({ length: 6 }, (_, index) => {
+      const monthStart = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
+      const cutoff = index === 5 ? now : new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0, 23, 59, 59, 999);
+      const eligibleWallets = wallets.filter((wallet) => !wallet.createdAt || new Date(wallet.createdAt) <= cutoff);
+      const openingTotal = eligibleWallets.reduce((sum, wallet) => sum + Number(wallet.opening_balance ?? wallet.balance ?? 0), 0);
+      const flowTotal = transactions.filter((tx) => new Date(tx.date) <= cutoff && (tx.type === "Income" || tx.type === "Expense"))
+        .reduce((sum, tx) => sum + (tx.type === "Income" ? 1 : -1) * Number(tx.amount || 0), 0);
+      const value = index === 5 ? totalBalance : openingTotal + flowTotal;
+      return { label: monthLabel(monthStart), value: Math.max(0, value), current: index === 5 };
+    });
+  }, [wallets, transactions, totalBalance]);
+  const assetChartMax = Math.max(1, ...assetHistory.map((point) => point.value));
+  const chartMax = Math.max(1, ...monthlyFlow.flatMap((month) => [month.income, month.expense]));
+  const activeBudgets = budgets.filter((budget) => {
+    const start = new Date(budget.start_date);
+    const end = new Date(budget.end_date);
+    end.setHours(23, 59, 59, 999);
+    const now = new Date();
+    return start <= now && end >= now;
+  }).slice(0, 4);
+
+  function handleQuickTransactionSaved(transaction: any, walletId: string, amount: number, type: string) {
+    setTransactions((current) => [transaction, ...current]);
+    setWallets((current) => current.map((wallet) => String(wallet._id) === String(walletId)
+      ? { ...wallet, balance: (Number(wallet.balance) || 0) + (type === "Income" ? amount : -amount) }
+      : wallet));
+  }
+
+  function handleQuickTransactionBatchUndone(batchId: string, walletId: string, net: number) {
+    setTransactions((current) => current.filter((transaction) => transaction.batch_id !== batchId));
+    setWallets((current) => current.map((wallet) => String(wallet._id) === String(walletId)
+      ? { ...wallet, balance: (Number(wallet.balance) || 0) - net }
+      : wallet));
+  }
 
   if (loading) {
-    return (
-      <div className="space-y-6 animate-pulse">
-        <div className="h-8 bg-gray-200 rounded w-1/4"></div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="h-32 bg-gray-200 rounded-lg"></div>
-          <div className="h-32 bg-gray-200 rounded-lg"></div>
-          <div className="h-32 bg-gray-200 rounded-lg"></div>
-        </div>
-      </div>
-    );
+    return <div className="dashboard-loading"><div className="loading-line" /><div className="loading-grid"><i /><i /><i /></div><i className="loading-panel" /></div>;
   }
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto px-4 py-6">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-800">Dashboard</h1>
-          <p className="text-gray-500">Tổng quan tài chính cá nhân</p>
-        </div>
-        <div className="flex gap-2">
-          <Link href="/transactions" className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 transition-colors">
-            Thêm giao dịch
-          </Link>
-          <Link href="/categories" className="bg-purple-600 text-white px-4 py-2 rounded hover:bg-purple-700 transition-colors">
-            Danh mục
-          </Link>
-          <Link href="/budgets" className="bg-orange-600 text-white px-4 py-2 rounded hover:bg-orange-700 transition-colors">
-            Ngân sách
-          </Link>
-          <Link href="/reports" className="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 transition-colors">
-            Báo cáo
-          </Link>
-        </div>
-      </div>
+    <main className="ff-dashboard">
+      {error && <div className="ff-error">{error}</div>}
+      <QuickTransactionForm wallets={wallets} transactions={transactions} onSaved={handleQuickTransactionSaved} onBatchUndone={handleQuickTransactionBatchUndone} />
 
-      {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
-          {error}
-        </div>
+      <section className="ff-projected-net-card">
+        <div><span className="ff-card-kicker">DỰ BÁO TÀI SẢN</span><h2>Số dư ròng dự kiến</h2><p>Tiền gốc đã nằm trong số dư ví; dự báo cộng thêm phần lãi dự kiến khi khoản tiết kiệm đáo hạn</p></div>
+        <strong>{hideBalance ? "••••••••" : money(totalBalance + savings.filter((item) => new Date(item.maturity_date) >= new Date()).reduce((sum, item) => sum + Math.max(0, Number(item.maturity_amount || 0) - Number(item.principal || 0)), 0))}</strong>
+        <small>{savings.length ? `${savings.length} khoản tiết kiệm đang theo dõi` : "Tạo khoản tiết kiệm để xem dự báo khi đáo hạn"}</small>
+      </section>
+
+      <DashboardManagementCards
+        wallets={wallets}
+        categories={categories}
+        savings={savings}
+        onWalletsChange={setWallets}
+        onCategoriesChange={setCategories}
+        onSavingsChange={setSavings}
+      />
+
+      {advancedFeatures ? <>
+      {showGettingStarted && (
+        <section className="ff-start-panel" aria-labelledby="ff-start-title">
+          <div className="ff-start-top">
+            <div>
+              <span className="ff-start-kicker">BẮT ĐẦU CÙNG FINFUTURE</span>
+              <h2 id="ff-start-title">Thiết lập tài chính của bạn trong 3 bước</h2>
+              <p>Không cần kiến thức chuyên môn. Hãy bắt đầu từ những việc đơn giản nhất.</p>
+            </div>
+            <button type="button" className="ff-start-dismiss" onClick={dismissGettingStarted} aria-label="Đóng hướng dẫn">×</button>
+          </div>
+          <div className="ff-start-steps">
+            <button type="button" className={wallets.length ? "ff-start-step completed" : "ff-start-step"} onClick={() => setActiveTab("wallets")}>
+              <span className="ff-step-number">{wallets.length ? "✓" : "1"}</span>
+              <span><strong>{wallets.length ? "Bạn đã tạo ví" : "Tạo ví đầu tiên"}</strong><small>Ví tiền mặt, ngân hàng hoặc ví điện tử</small></span>
+              <span className="ff-step-arrow">›</span>
+            </button>
+            <Link href="#quick-transaction" className={transactions.length ? "ff-start-step completed" : "ff-start-step"}>
+              <span className="ff-step-number">{transactions.length ? "✓" : "2"}</span>
+              <span><strong>{transactions.length ? "Đã có giao dịch" : "Ghi giao dịch đầu tiên"}</strong><small>Thêm một khoản thu nhập hoặc chi tiêu</small></span>
+              <span className="ff-step-arrow">›</span>
+            </Link>
+            <Link href="/budgets" className="ff-start-step">
+              <span className="ff-step-number">3</span>
+              <span><strong>Lập ngân sách (không bắt buộc)</strong><small>Đặt giới hạn chi tiêu để dễ kiểm soát</small></span>
+              <span className="ff-step-arrow">›</span>
+            </Link>
+          </div>
+          <div className="ff-start-footer"><span>✦ Mẹo: Bạn có thể hỏi Trợ lý AI bất cứ khi nào cần giải thích.</span><Link href="/assistant">Khám phá AI <Icon name="arrow" /></Link></div>
+        </section>
       )}
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-white p-6 rounded-xl shadow border border-gray-100">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-gray-500 text-sm">Tổng tài sản</p>
-              <p className="text-3xl font-bold text-gray-800 mt-1">{totalBalance.toLocaleString()} VND</p>
-            </div>
-            <div className="bg-green-100 p-3 rounded-full">
-              <svg className="w-8 h-8 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            </div>
+      <section className="ff-hero-grid">
+        <div className="ff-balance-card">
+          <div className="ff-balance-top">
+            <div><span className="ff-card-kicker">TỔNG TÀI SẢN HIỆN CÓ</span><span className="ff-balance-caption">Số dư từ tất cả ví của bạn</span></div>
+            <span className="ff-balance-icon"><Icon name="wallet" /></span>
           </div>
-        </div>
-        <div className="bg-white p-6 rounded-xl shadow border border-gray-100">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-gray-500 text-sm">Thu nhập</p>
-              <p className="text-3xl font-bold text-green-600 mt-1">{totalIncome.toLocaleString()} VND</p>
-            </div>
-            <div className="bg-green-100 p-3 rounded-full">
-              <svg className="w-8 h-8 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 10l7-7m0 0l7 7m-7-7v18" />
-              </svg>
-            </div>
+          <div className="ff-balance-value">{hideBalance ? "••••••••" : money(totalBalance)}</div>
+          <button type="button" className="ff-balance-visibility" onClick={() => setHideBalance((value) => !value)} aria-label={hideBalance ? "Hiện số dư" : "Ẩn số dư"}>{hideBalance ? "Hiện số dư" : "Ẩn số dư"}</button>
+          <div className="ff-balance-bottom">
+            <span><span className="ff-white-dot" /> {wallets.length} ví đang quản lý</span>
+            <Link href="/?tab=wallets" onClick={(event) => { event.preventDefault(); setActiveTab("wallets"); }}>Quản lý ví <Icon name="arrow" /></Link>
           </div>
-        </div>
-        <div className="bg-white p-6 rounded-xl shadow border border-gray-100">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-gray-500 text-sm">Chi tiêu</p>
-              <p className="text-3xl font-bold text-red-600 mt-1">{totalExpense.toLocaleString()} VND</p>
-            </div>
-            <div className="bg-red-100 p-3 rounded-full">
-              <svg className="w-8 h-8 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
-              </svg>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Tab Navigation */}
-      <div className="bg-white rounded-xl shadow border border-gray-100 overflow-hidden">
-        <div className="border-b border-gray-200">
-          <nav className="flex -mb-px" role="tablist">
-            <button
-              onClick={() => setActiveTab('overview')}
-              className={`px-6 py-4 font-medium text-sm border-b-2 transition-colors ${activeTab === 'overview' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              role="tab"
-              aria-selected={activeTab === 'overview'}
-            >
-              Tổng quan
-            </button>
-            <button
-              onClick={() => setActiveTab('wallets')}
-              className={`px-6 py-4 font-medium text-sm border-b-2 transition-colors ${activeTab === 'wallets' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              role="tab"
-              aria-selected={activeTab === 'wallets'}
-            >
-              Ví ({wallets.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('transactions')}
-              className={`px-6 py-4 font-medium text-sm border-b-2 transition-colors ${activeTab === 'transactions' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              role="tab"
-              aria-selected={activeTab === 'transactions'}
-            >
-              Giao dịch ({transactions.length})
-            </button>
-          </nav>
+          <div className="ff-orb ff-orb-one" /><div className="ff-orb ff-orb-two" />
         </div>
 
-        <div className="p-6">
-          {activeTab === 'overview' && (
-            <div className="space-y-6">
-              {/* Recent Transactions */}
-              <div>
-                <div className="flex justify-between items-center mb-4">
-                  <h3 className="text-lg font-bold text-gray-800">Giao dịch gần đây</h3>
-                  <Link href="/transactions" className="text-sm text-blue-600 hover:text-blue-700">Xem tất cả</Link>
-                </div>
-                {recentTransactions.length === 0 ? (
-                  <div className="text-center py-8 text-gray-500">
-                    <svg className="w-12 h-12 mx-auto mb-3 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                    </svg>
-                    <p>Chưa có giao dịch nào</p>
-                    <Link href="/transactions" className="mt-2 inline-block text-blue-600 hover:underline">Thêm giao dịch đầu tiên</Link>
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left">
-                      <thead className="bg-gray-50 border-b border-gray-200">
-                        <tr>
-                          <th className="p-3 text-sm font-medium text-gray-600">Ngày</th>
-                          <th className="p-3 text-sm font-medium text-gray-600">Danh mục</th>
-                          <th className="p-3 text-sm font-medium text-gray-600">Loại</th>
-                          <th className="p-3 text-sm font-medium text-gray-600">Số tiền</th>
-                          <th className="p-3 text-sm font-medium text-gray-600">Mô tả</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-100">
-                        {recentTransactions.map((tx: any) => (
-                          <tr key={tx._id} className="hover:bg-gray-50">
-                            <td className="p-3 text-sm text-gray-700">{new Date(tx.date).toLocaleDateString('vi-VN')}</td>
-                            <td className="p-3 text-sm text-gray-700">{tx.category}</td>
-                            <td className={`p-3 text-sm font-medium ${tx.type === 'Expense' ? 'text-red-600' : 'text-green-600'}`}>{tx.type}</td>
-                            <td className="p-3 text-sm text-gray-700">{tx.amount.toLocaleString('vi-VN')} VND</td>
-                            <td className="p-3 text-sm text-gray-500">{tx.description || '-'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+
+      </section>
+
+      <section className="ff-month-strip">
+        <div><span className="ff-month-title">Phân tích dòng tiền</span><span className="ff-month-subtitle">Số liệu theo khoảng thời gian</span></div>
+        <div className="ff-period-control" role="group" aria-label="Lọc khoảng thời gian">
+          {[["month", "Tháng này"], ["3m", "3 tháng"], ["6m", "6 tháng"], ["year", "Năm nay"], ["all", "Tất cả"]].map(([value, label]) => <button type="button" key={value} className={period === value ? "active" : ""} onClick={() => setPeriod(value as typeof period)}>{label}</button>)}
+        </div>
+        <div className="ff-month-metrics">
+          <div><span>Thu vào</span><strong className="income-text">+{money(totalIncome)}</strong></div>
+          <div><span>Chi ra</span><strong className="expense-text">−{money(totalExpense)}</strong></div>
+          <div><span>Chênh lệch</span><strong className={netCashflow >= 0 ? "income-text" : "expense-text"}>{money(netCashflow)}</strong></div>
+        </div>
+      </section>
+
+      <section className="ff-insight-grid">
+        <article className="ff-insight-card"><span className="ff-insight-icon">✦</span><div><small>TỶ LỆ TIẾT KIỆM</small><strong className={savingsRate >= 0 ? "income-text" : "expense-text"}>{totalIncome > 0 ? `${savingsRate}%` : "—"}</strong><p>{totalIncome > 0 ? (savingsRate >= 20 ? "Bạn đang giữ lại một phần thu nhập tốt." : savingsRate >= 0 ? "Có thể tối ưu thêm khoản chi." : "Chi tiêu đang vượt thu nhập.") : "Chưa có thu nhập trong kỳ này."}</p></div></article>
+        <article className="ff-insight-card"><span className="ff-insight-icon warm">◎</span><div><small>DANH MỤC CHI NHIỀU NHẤT</small><strong>{topExpense ? topExpense[0] : "Chưa có dữ liệu"}</strong><p>{topExpense ? `${money(topExpense[1])} trong kỳ đã chọn` : "Ghi nhận chi tiêu để xem phân tích."}</p></div></article>
+        <article className="ff-insight-card"><span className="ff-insight-icon blue">↗</span><div><small>SỐ GIAO DỊCH TRONG KỲ</small><strong>{periodTransactions.length}</strong><p>Không tính chuyển ví vào thu nhập hoặc chi tiêu.</p></div></article>
+      </section>
+
+      <section className="ff-panel ff-asset-panel">
+        <div className="ff-panel-heading">
+          <div><h2>Tăng trưởng tài sản</h2><p>Ước tính số dư cuối mỗi tháng từ số dư ban đầu và giao dịch đã ghi nhận</p></div>
+          <span className="ff-chart-badge">6 THÁNG</span>
+        </div>
+        <div className="ff-asset-summary">
+          <strong>{hideBalance ? "••••••••" : money(totalBalance)}</strong>
+          <span>Tổng tài sản hiện tại</span>
+        </div>
+        <div className="ff-asset-chart" role="img" aria-label="Biểu đồ tổng tài sản trong sáu tháng gần nhất">
+          {assetHistory.map((point, index) => (
+            <div className={`ff-asset-column ${point.current ? "is-current" : ""}`} key={`${point.label}-asset-${index}`}>
+              <div className="ff-asset-bar-area">
+                <div className="ff-asset-bar" style={{ height: `${Math.max(point.value > 0 ? 3 : 0, point.value / assetChartMax * 100)}%` }} title={`${point.label}: ${money(point.value)}`} />
               </div>
-
-              {/* Budget Status */}
-              {budgets.length > 0 && (
-                <div>
-                  <h3 className="text-lg font-bold text-gray-800 mb-4">Trạng thái ngân sách</h3>
-                  <div className="space-y-4">
-                    {budgets.map((budget: any) => {
-                      const category = categories.find(c => c._id === budget.category_id);
-                      const spent = transactions
-                        .filter(t => t.category === category?.name && t.type === 'Expense')
-                        .reduce((sum, t) => sum + t.amount, 0);
-                      const percentage = budget.amount > 0 ? (spent / budget.amount) * 100 : 0;
-                      return (
-                        <div key={budget._id} className="bg-gray-50 p-4 rounded-lg">
-                          <div className="flex justify-between items-center mb-2">
-                            <span className="font-medium text-gray-800">{category?.name || 'Unknown'}</span>
-                            <span className="text-sm text-gray-600">{spent.toLocaleString()} / {budget.amount.toLocaleString()} VND</span>
-                          </div>
-                          <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full transition-all ${percentage > 100 ? 'bg-red-500' : percentage > 80 ? 'bg-yellow-500' : 'bg-green-500'}`}
-                              style={{ width: `${Math.min(percentage, 100)}%` }}
-                            ></div>
-                          </div>
-                          <p className="text-xs text-gray-500 mt-1">{percentage.toFixed(1)}% đã sử dụng</p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+              <span>{point.label}</span>
+              <small>{hideBalance ? "••••" : money(point.value).replace(" ₫", "")}</small>
             </div>
-          )}
+          ))}
+        </div>
+        <p className="ff-asset-note">Các tháng trước được dựng lại từ số dư ban đầu của ví và giao dịch thu/chi. Chuyển ví không làm thay đổi tổng tài sản.</p>
+      </section>
 
-          {activeTab === 'wallets' && (
-            <div className="space-y-4">
-              {wallets.length === 0 ? (
-                <div className="text-center py-8 text-gray-500">
-                  <svg className="w-12 h-12 mx-auto mb-3 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                  </svg>
-                  <p>Chưa có ví nào</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {wallets.map((wallet: any) => (
-                    <div key={wallet._id} className="bg-white p-6 rounded-lg shadow border border-gray-100 hover:shadow-md transition-shadow">
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <h3 className="text-gray-900 font-medium text-lg">{wallet.name}</h3>
-                          <span className="text-sm text-gray-500 block mt-1 capitalize">{wallet.type.toLowerCase()}</span>
-                        </div>
-                        <div className="bg-gray-100 p-2 rounded-full">
-                          <svg className="w-6 h-6 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                          </svg>
-                        </div>
-                      </div>
-                      <p className="text-2xl font-bold text-gray-800 mt-4">{wallet.balance.toLocaleString()} VND</p>
+      <section className="ff-content-grid">
+        <div className="ff-panel ff-chart-panel">
+          <div className="ff-panel-heading">
+            <div><h2>Biểu đồ dòng tiền</h2><p>So sánh thu nhập và chi tiêu trong 6 tháng gần nhất</p></div>
+            <span className="ff-chart-badge">6 THÁNG</span>
+          </div>
+          <div className="ff-chart-legend"><span><i className="legend-income" /> Thu nhập</span><span><i className="legend-expense" /> Chi tiêu</span></div>
+          <div className="ff-chart">
+            <div className="ff-chart-y"><span>{money(chartMax).replace(" ₫", "")}</span><span>{money(chartMax / 2).replace(" ₫", "")}</span><span>0</span></div>
+            <div className="ff-chart-main">
+              <div className="ff-chart-gridline line-top" /><div className="ff-chart-gridline line-mid" /><div className="ff-chart-gridline line-bottom" />
+              <div className="ff-bars">
+                {monthlyFlow.map((month, index) => (
+                  <div className={`ff-month-column ${month.current ? "is-current" : ""}`} key={`${month.label}-${index}`}>
+                    <div className="ff-bar-pair">
+                      <div className="ff-bar income-bar" style={{ height: `${Math.max(month.income > 0 ? 3 : 0, month.income / chartMax * 100)}%` }} title={`Thu: ${money(month.income)}`} />
+                      <div className="ff-bar expense-bar" style={{ height: `${Math.max(month.expense > 0 ? 3 : 0, month.expense / chartMax * 100)}%` }} title={`Chi: ${money(month.expense)}`} />
                     </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Add Wallet Form */}
-              <div className="bg-gray-50 p-6 rounded-lg border border-gray-200 mt-6">
-                <h3 className="text-lg font-bold mb-4 text-gray-800">Thêm Ví mới</h3>
-                <form onSubmit={addWallet} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-                  <input
-                    value={newWallet.name}
-                    onChange={(e) => setNewWallet({...newWallet, name: e.target.value})}
-                    placeholder="Tên ví (Ví dụ: Tiền mặt)"
-                    className="border p-2 rounded w-full"
-                    required
-                  />
-                  <select
-                    value={newWallet.type}
-                    onChange={(e) => setNewWallet({...newWallet, type: e.target.value})}
-                    className="border p-2 rounded w-full"
-                  >
-                    <option>Cash</option>
-                    <option>Bank</option>
-                    <option>E-wallet</option>
-                  </select>
-                  <input
-                    type="number"
-                    value={newWallet.balance}
-                    onChange={(e) => setNewWallet({...newWallet, balance: e.target.value})}
-                    placeholder="Số dư ban đầu"
-                    className="border p-2 rounded w-full"
-                    min="0"
-                  />
-                  <button
-                    type="submit"
-                    className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 transition-colors disabled:opacity-50"
-                    disabled={!newWallet.name}
-                  >
-                    Lưu Ví
-                  </button>
-                </form>
-                {submitError && (
-                  <div className="mt-3 text-red-600 text-sm">{submitError}</div>
-                )}
+                    <span className="ff-month-label">{month.label}</span>
+                  </div>
+                ))}
               </div>
             </div>
-          )}
-
-          {activeTab === 'transactions' && (
-            <div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left">
-                  <thead className="bg-gray-50 border-b border-gray-200">
-                    <tr>
-                      <th className="p-3 text-sm font-medium text-gray-600">Ngày</th>
-                      <th className="p-3 text-sm font-medium text-gray-600">Danh mục</th>
-                      <th className="p-3 text-sm font-medium text-gray-600">Loại</th>
-                      <th className="p-3 text-sm font-medium text-gray-600">Số tiền</th>
-                      <th className="p-3 text-sm font-medium text-gray-600">Mô tả</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {transactions.length === 0 ? (
-                      <tr><td colSpan={5} className="p-4 text-center text-gray-500">Chưa có giao dịch nào</td></tr>
-                    ) : (
-                      transactions.map((tx: any) => (
-                        <tr key={tx._id} className="hover:bg-gray-50">
-                          <td className="p-3 text-sm text-gray-700">{new Date(tx.date).toLocaleDateString('vi-VN')}</td>
-                          <td className="p-3 text-sm text-gray-700">{tx.category}</td>
-                          <td className={`p-3 text-sm font-medium ${tx.type === 'Expense' ? 'text-red-600' : 'text-green-600'}`}>{tx.type}</td>
-                          <td className="p-3 text-sm text-gray-700">{tx.amount.toLocaleString('vi-VN')} VND</td>
-                          <td className="p-3 text-sm text-gray-500">{tx.description || '-'}</td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              {transactions.length === 0 && (
-                <div className="text-center py-8 text-gray-500">
-                  <Link href="/transactions" className="text-blue-600 hover:underline">Đi đến trang quản lý giao dịch</Link>
-                </div>
-              )}
-            </div>
-          )}
+          </div>
+          {transactions.length === 0 && <div className="ff-chart-empty">Biểu đồ sẽ hiển thị khi bạn có giao dịch đầu tiên.</div>}
         </div>
-      </div>
-    </div>
+
+        <div className="ff-panel ff-net-panel">
+          <div className="ff-panel-heading"><div><h2>Tổng quan dòng tiền</h2><p>Lũy kế toàn bộ giao dịch</p></div><span className="ff-net-icon"><Icon name="spark" /></span></div>
+          <div className="ff-net-number">{netCashflow < 0 ? "−" : "+"}{money(Math.abs(netCashflow))}</div>
+          <span className="ff-net-caption">Thu nhập trừ chi tiêu</span>
+          <div className="ff-net-track"><div className="ff-net-income" style={{ width: `${totalIncome + totalExpense > 0 ? totalIncome / (totalIncome + totalExpense) * 100 : 0}%` }} /></div>
+          <div className="ff-net-legend"><span><i className="legend-income" /> Thu nhập <b>{totalIncome + totalExpense > 0 ? Math.round(totalIncome / (totalIncome + totalExpense) * 100) : 0}%</b></span><span><i className="legend-expense" /> Chi tiêu <b>{totalIncome + totalExpense > 0 ? Math.round(totalExpense / (totalIncome + totalExpense) * 100) : 0}%</b></span></div>
+          <Link href="/reports" className="ff-text-link">Xem báo cáo chi tiết <Icon name="arrow" /></Link>
+        </div>
+      </section>
+
+      <section className="ff-panel ff-activity-panel">
+        <div className="ff-tabs-header">
+          <div className="ff-tabs" role="tablist" aria-label="Nội dung tổng quan">
+            <button role="tab" aria-selected={activeTab === "overview"} className={activeTab === "overview" ? "active" : ""} onClick={() => setActiveTab("overview")}>Hoạt động gần đây</button>
+            <button role="tab" aria-selected={activeTab === "wallets"} className={activeTab === "wallets" ? "active" : ""} onClick={() => setActiveTab("wallets")}>Ví của tôi ({wallets.length})</button>
+            <button role="tab" aria-selected={activeTab === "calendar"} className={activeTab === "calendar" ? "active" : ""} onClick={() => setActiveTab("calendar")}>Lịch tài chính</button>
+          </div>
+          {activeTab === "overview" && <Link href="/transactions" className="ff-text-link">Xem tất cả <Icon name="arrow" /></Link>}
+        </div>
+
+        {activeTab === "calendar" && <FinanceCalendar transactions={transactions} />}
+
+        {activeTab === "overview" && (
+          <div className="ff-activity-content">
+            <div className="ff-table-wrap">
+              {recentTransactions.length === 0 ? <div className="ff-empty"><span>🧾</span><strong>Chưa có giao dịch nào</strong><p>Bắt đầu ghi lại thu nhập và chi tiêu để xem bức tranh tài chính của bạn.</p><Link href="#quick-transaction" className="ff-primary-action">Thêm giao dịch đầu tiên <Icon name="arrow" /></Link></div> : (
+                <table className="ff-table"><thead><tr><th>GIAO DỊCH</th><th>NGÀY</th><th>LOẠI</th><th className="amount-cell">SỐ TIỀN</th></tr></thead><tbody>
+                  {recentTransactions.map((tx) => <tr key={tx._id}><td><div className="ff-transaction-name"><span className={`ff-transaction-icon ${tx.type === "Income" ? "income" : "expense"}`}><Icon name={tx.type === "Income" ? "up" : "down"} /></span><span><strong>{tx.category || "Giao dịch"}</strong><small>{tx.description || "Không có ghi chú"}</small></span></div></td><td>{new Date(tx.date).toLocaleDateString("vi-VN")}</td><td><span className={`ff-type-pill ${tx.type === "Income" ? "income" : tx.type === "Transfer" ? "transfer" : "expense"}`}>{tx.type === "Income" ? "Thu nhập" : tx.type === "Transfer" ? "Chuyển tiền" : "Chi tiêu"}</span></td><td className={`amount-cell ${tx.type === "Income" ? "income-text" : tx.type === "Transfer" ? "text-indigo-600" : "expense-text"}`}>{tx.type === "Income" ? "+" : tx.type === "Transfer" ? "↔ " : "−"}{money(Number(tx.amount || 0))}</td></tr>)}
+                </tbody></table>
+              )}
+            </div>
+            {activeBudgets.length > 0 && <aside className="ff-budget-aside"><div className="ff-budget-title"><h3>Ngân sách đang theo dõi</h3><Link href="/budgets">Quản lý</Link></div>{activeBudgets.map((budget) => {
+              const category = categories.find((item) => item._id === budget.category_id);
+              const start = new Date(budget.start_date);
+              const end = new Date(budget.end_date);
+              const spent = transactions.filter((tx) => tx.type === "Expense" && tx.category === category?.name && new Date(tx.date) >= start && new Date(tx.date) <= end && (!budget.wallet_id || tx.wallet_id === budget.wallet_id)).reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
+              const percent = budget.amount > 0 ? spent / budget.amount * 100 : 0;
+              return <div className="ff-budget-row" key={budget._id}><div><strong>{category?.name || "Danh mục"}</strong><span>{money(spent)} / {money(budget.amount)}</span></div><div className="ff-budget-track"><i className={percent >= 100 ? "over" : percent >= 80 ? "warning" : ""} style={{ width: `${Math.min(percent, 100)}%` }} /></div><small>{percent.toFixed(0)}% đã sử dụng</small></div>;
+            })}</aside>}
+          </div>
+        )}
+
+        {activeTab === "wallets" && <div className="ff-wallet-area">
+          {wallets.length === 0 ? <div className="ff-empty"><span>👛</span><strong>Bạn chưa có ví nào</strong><p>Tạo ví đầu tiên để bắt đầu quản lý số dư.</p></div> : <div className="ff-wallet-grid">{wallets.map((wallet) => <article className="ff-wallet-card" key={wallet._id}><div className="ff-wallet-card-top"><span className="ff-wallet-symbol"><Icon name="wallet" /></span><span>{wallet.type}</span></div><strong>{wallet.name}</strong><p>{money(Number(wallet.balance || 0))}</p><button type="button" onClick={() => void deleteWallet(wallet)} disabled={deletingWalletId === wallet._id}>{deletingWalletId === wallet._id ? "Đang xoá..." : "Xoá ví"}</button></article>)}</div>}
+          <form onSubmit={addWallet} className="ff-add-wallet"><h3>Thêm ví mới</h3><div className="ff-form-grid"><input value={newWallet.name} onChange={(e) => setNewWallet({ ...newWallet, name: e.target.value })} placeholder="Tên ví (ví dụ: Tiền mặt)" required /><select value={newWallet.type} onChange={(e) => setNewWallet({ ...newWallet, type: e.target.value })}><option value="Cash">Tiền mặt</option><option value="Bank">Ngân hàng</option><option value="E-wallet">Ví điện tử</option></select><input type="number" min="0" value={newWallet.balance} onChange={(e) => setNewWallet({ ...newWallet, balance: e.target.value })} placeholder="Số dư ban đầu" /><button type="submit" disabled={!newWallet.name.trim()}>Lưu ví</button></div>{submitError && <p className="ff-form-error">{submitError}</p>}</form>
+        </div>}
+
+      </section>
+
+      </> : <>
+        <div className="ff-basic-tabs" role="tablist" aria-label="Chế độ xem cơ bản">
+          <button type="button" role="tab" aria-selected={activeTab === "overview"} className={activeTab === "overview" ? "active" : ""} onClick={() => setActiveTab("overview")}>Tổng quan</button>
+          <button type="button" role="tab" aria-selected={activeTab === "calendar"} className={activeTab === "calendar" ? "active" : ""} onClick={() => setActiveTab("calendar")}>Lịch tài chính</button>
+        </div>
+        {activeTab === "calendar" ? <FinanceCalendar transactions={transactions} /> : <>
+        <section className="ff-basic-summary-grid" aria-label="Tổng tài sản, tiền vào và tiền ra">
+          <article className="ff-basic-stat assets"><div className="ff-basic-stat-top"><span className="ff-basic-stat-icon">◈</span><span>HIỆN TẠI</span></div><span className="ff-basic-stat-label">Tổng tài sản</span><strong>{hideBalance ? "••••••••" : money(totalBalance)}</strong><small>Số dư của {wallets.length} ví đang có</small></article>
+          <article className="ff-basic-stat income"><div className="ff-basic-stat-top"><span className="ff-basic-stat-icon">↙</span><span>THÁNG NÀY</span></div><span className="ff-basic-stat-label">Tiền vào</span><strong>{money(transactions.filter((tx) => tx.type === "Income" && new Date(tx.date).getMonth() === new Date().getMonth() && new Date(tx.date).getFullYear() === new Date().getFullYear()).reduce((sum, tx) => sum + Number(tx.amount || 0), 0))}</strong><small>Tổng thu nhập đã ghi nhận</small></article>
+          <article className="ff-basic-stat expense"><div className="ff-basic-stat-top"><span className="ff-basic-stat-icon">↗</span><span>THÁNG NÀY</span></div><span className="ff-basic-stat-label">Tiền ra</span><strong>{money(transactions.filter((tx) => tx.type === "Expense" && new Date(tx.date).getMonth() === new Date().getMonth() && new Date(tx.date).getFullYear() === new Date().getFullYear()).reduce((sum, tx) => sum + Number(tx.amount || 0), 0))}</strong><small>Tổng chi tiêu đã ghi nhận</small></article>
+        </section>
+        </>}
+      </>}
+      {advancedFeatures && <footer className="ff-footer"><span>FinFuture</span><span>Quản lý tốt hôm nay, vững vàng ngày mai.</span><Link href="/investments"><Icon name="spark" /> Trợ lý AI đầu tư</Link></footer>}
+    </main>
   );
 }

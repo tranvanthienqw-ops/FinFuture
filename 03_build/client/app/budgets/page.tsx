@@ -3,6 +3,28 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 
+function toDateInputValue(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function createEmptyBudgetForm() {
+  const now = new Date();
+  const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+
+  return {
+    category_id: "",
+    wallet_id: "",
+    amount: "",
+    period: "Monthly",
+    start_date: toDateInputValue(firstDay),
+    end_date: toDateInputValue(lastDay)
+  };
+}
+
 export default function BudgetsPage() {
   const [budgets, setBudgets] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
@@ -13,14 +35,7 @@ export default function BudgetsPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingBudget, setEditingBudget] = useState<any | null>(null);
-  const [form, setForm] = useState({
-    category_id: '',
-    wallet_id: '',
-    amount: '',
-    period: 'Monthly',
-    start_date: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0],
-    end_date: new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().split('T')[0]
-  });
+  const [form, setForm] = useState(createEmptyBudgetForm);
 
   useEffect(() => {
     loadData();
@@ -107,8 +122,8 @@ export default function BudgetsPage() {
       wallet_id: budget.wallet_id || '',
       amount: budget.amount.toString(),
       period: budget.period,
-      start_date: new Date(budget.start_date).toISOString().split('T')[0],
-      end_date: new Date(budget.end_date).toISOString().split('T')[0]
+      start_date: toDateInputValue(new Date(budget.start_date)),
+      end_date: toDateInputValue(new Date(budget.end_date))
     });
     setShowForm(true);
     setSubmitError(null);
@@ -116,14 +131,7 @@ export default function BudgetsPage() {
 
   function resetForm() {
     setEditingBudget(null);
-    setForm({
-      category_id: '',
-      wallet_id: '',
-      amount: '',
-      period: 'Monthly',
-      start_date: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0],
-      end_date: new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().split('T')[0]
-    });
+    setForm(createEmptyBudgetForm());
     setShowForm(false);
     setSubmitError(null);
   }
@@ -132,8 +140,18 @@ export default function BudgetsPage() {
   const budgetsWithProgress = budgets.map(budget => {
     const category = categories.find(c => c._id === budget.category_id);
     const wallet = wallets.find(w => w._id === budget.wallet_id);
+    const periodStart = new Date(budget.start_date);
+    const periodEnd = new Date(budget.end_date);
+    periodEnd.setHours(23, 59, 59, 999);
     const spent = transactions
-      .filter(t => t.category === category?.name && t.type === 'Expense' && (!budget.wallet_id || t.wallet_id === budget.wallet_id))
+      .filter(t => {
+        const transactionDate = new Date(t.date);
+        return t.category === category?.name &&
+          t.type === 'Expense' &&
+          (!budget.wallet_id || t.wallet_id === budget.wallet_id) &&
+          transactionDate >= periodStart &&
+          transactionDate <= periodEnd;
+      })
       .reduce((sum, t) => sum + t.amount, 0);
     const percentage = budget.amount > 0 ? (spent / budget.amount) * 100 : 0;
     const remaining = budget.amount - spent;
@@ -161,7 +179,7 @@ export default function BudgetsPage() {
             ← Quay lại Dashboard
           </Link>
           <button
-            onClick={resetForm}
+            onClick={() => { resetForm(); setShowForm(true); }}
             className="bg-orange-600 text-white px-4 py-2 rounded hover:bg-orange-700 transition-colors"
           >
             Thêm ngân sách
@@ -203,6 +221,7 @@ export default function BudgetsPage() {
                   onChange={(e) => setForm({...form, category_id: e.target.value})}
                   className="border p-2 rounded w-full"
                   required
+                  disabled={categories.length === 0}
                 >
                   <option value="">Chọn danh mục chi tiêu</option>
                   {categories.map((c: any) => (
@@ -211,6 +230,11 @@ export default function BudgetsPage() {
                     </option>
                   ))}
                 </select>
+                {categories.length === 0 && (
+                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                    Bạn chưa có danh mục chi tiêu. Hãy <Link href="/categories" className="font-semibold underline">tạo danh mục chi tiêu</Link> trước khi thiết lập ngân sách.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Ví (tùy chọn)</label>
@@ -282,7 +306,8 @@ export default function BudgetsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 bg-orange-600 text-white py-2 rounded-lg hover:bg-orange-700 transition-colors"
+                  disabled={categories.length === 0}
+                  className="flex-1 bg-orange-600 text-white py-2 rounded-lg hover:bg-orange-700 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {editingBudget ? 'Cập nhật' : 'Tạo ngân sách'}
                 </button>
@@ -302,7 +327,7 @@ export default function BudgetsPage() {
             <h3 className="text-lg font-medium text-gray-800 mb-2">Chưa có ngân sách nào</h3>
             <p className="text-gray-500 mb-4">Tạo ngân sách đầu tiên để bắt đầu kiểm soát chi tiêu</p>
             <button
-              onClick={resetForm}
+              onClick={() => { resetForm(); setShowForm(true); }}
               className="bg-orange-600 text-white px-6 py-2 rounded-lg hover:bg-orange-700 transition-colors"
             >
               Tạo ngân sách đầu tiên
