@@ -6,7 +6,7 @@
         "dev": "next dev --turbo",
         "build": "next build",
         "start": "next start",
-        "lint": "next lint",
+        "lint": "eslint .",
         "test": "vitest run",
         "test:watch": "vitest",
         "test:unit": "vitest run tests/unit",
@@ -35,7 +35,11 @@
         "@types/node": "^26.6.11",
         "@types/react": "^19.3.3",
         "@types/web-push": "^3.6.4",
-        "typescript": "7.0.2",
+        "@typescript/native": "npm:typescript@^7.0.2",
+        "eslint": "^10.16.0",
+        "eslint-config-next": "^16.5.0",
+        "typescript": "npm:@typescript/typescript6@^6.0.2",
+        "vite": "^8.4.1",
         "vitest": "^5.1.2"
     }
 }

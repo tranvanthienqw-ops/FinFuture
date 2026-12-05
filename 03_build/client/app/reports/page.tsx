@@ -58,7 +58,8 @@ export default function ReportsPage() {
 
   const expenseByCategory = useMemo(() => {
     const groups = new Map<string, { _id: string; total: number; count: number }>();
-    for (const tx of expenseTransactions) {
+    for (const tx of filteredTransactions) {
+      if (tx.type !== "Expense") continue;
       const name = String(tx.category || "Chưa phân loại");
       const current = groups.get(name) || { _id: name, total: 0, count: 0 };
       current.total += Number(tx.amount || 0);

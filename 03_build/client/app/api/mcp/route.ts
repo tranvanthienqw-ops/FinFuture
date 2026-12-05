@@ -456,7 +456,7 @@ async function buildServer(userId: string, grantedScopes: string) {
             category: type === "Transfer" ? "Chuyển tiền" : category,
             description: description.slice(0, 500),
             date: transactionDate
-          }], { session });
+          }], { session, ordered: true });
           created = record;
         });
       } finally {

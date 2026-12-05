@@ -70,7 +70,7 @@ describe("transaction batch undo API integration", () => {
     expect(walletFindOneAndUpdateMock).toHaveBeenCalledWith(
       expect.objectContaining({ _id: expect.any(mongoose.Types.ObjectId) }),
       { $inc: { balance: -70000 } },
-      expect.objectContaining({ new: true, session })
+      expect.objectContaining({ returnDocument: "after", session })
     );
     expect(transactionDeleteMock).toHaveBeenCalledOnce();
     expect(session.endSession).toHaveBeenCalledOnce();

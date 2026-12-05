@@ -33,7 +33,7 @@ async function applyWalletEffects(ownerId: mongoose.Types.ObjectId, effects: Map
     const updated = await Wallet.findOneAndUpdate(
       { _id: wallet._id, user_id: ownerId },
       { $inc: { balance: delta } },
-      { new: true, session }
+      { returnDocument: "after", session }
     );
     if (!updated) throw new Error("WALLET_UPDATE_FAILED");
   }

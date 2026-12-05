@@ -68,7 +68,7 @@ export async function DELETE(
         const updated = await Wallet.findOneAndUpdate(
           { _id: entry.walletId, user_id: ownerId },
           { $inc: { balance: entry.amount } },
-          { new: true, session }
+          { returnDocument: "after", session }
         );
         if (!updated) {
           failureMessage = "Không thể hoàn lại số dư ví. Không có giao dịch nào bị xoá.";

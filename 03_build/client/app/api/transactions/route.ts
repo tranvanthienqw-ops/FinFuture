@@ -77,13 +77,13 @@ export async function POST(req: Request) {
       const sourceChange = type === "Income" ? amount : -amount;
       const updatedSource = await Wallet.findOneAndUpdate(
         { _id: sourceId, user_id: ownerId },
-        { $inc: { balance: sourceChange } }, { new: true, session }
+        { $inc: { balance: sourceChange } }, { returnDocument: "after", session }
       );
       if (!updatedSource) { walletMissing = true; throw new Error("WALLET_UPDATE_FAILED"); }
       if (destinationId) {
         const updatedDestination = await Wallet.findOneAndUpdate(
           { _id: destinationId, user_id: ownerId },
-          { $inc: { balance: amount } }, { new: true, session }
+          { $inc: { balance: amount } }, { returnDocument: "after", session }
         );
         if (!updatedDestination) { walletMissing = true; throw new Error("DESTINATION_UPDATE_FAILED"); }
       }
@@ -91,7 +91,7 @@ export async function POST(req: Request) {
       const [record] = await Transaction.create([{
         user_id: ownerId, wallet_id: sourceId, transfer_to_wallet_id: destinationId,
         category, amount, type, description, date
-      }], { session });
+      }], { session, ordered: true });
       created = record;
     });
     return NextResponse.json(created, { status: 201 });
