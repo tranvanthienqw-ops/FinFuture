@@ -34,6 +34,7 @@ export default function SettingsPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Không thể lưu cài đặt.");
       setMessage(value ? "Đã bật các tính năng nâng cao." : "Đã chuyển về giao diện cơ bản.");
+      window.dispatchEvent(new CustomEvent("finfuture:advanced-features-changed", { detail: { enabled: value } }));
     } catch (error) {
       setAdvanced(!value);
       setMessage(error instanceof Error ? error.message : "Không thể lưu cài đặt.");

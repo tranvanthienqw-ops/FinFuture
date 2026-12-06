@@ -45,7 +45,7 @@ export default function TransactionsPage() {
     const append = Boolean(cursor);
     try {
       if (append) setLoadingMore(true);
-      else setLoading(true);
+      else if (transactions.length === 0) setLoading(true);
       setError("");
       const params = new URLSearchParams({ paginated: "1", limit: "30", type: filterType, q: query.trim() });
       if (fromDate) params.set("from", fromDate);
@@ -53,23 +53,35 @@ export default function TransactionsPage() {
       if (cursor) params.set("cursor", cursor);
       const txRequest = fetch(`/api/transactions?${params.toString()}`, { cache: "no-store", signal });
       // Reference data is stable across filters; avoid reloading it on every search.
-      const referenceRequests = !append && wallets.length === 0 && categories.length === 0
+      const referenceRequests: Promise<[Wallet[], Category[]]> | null = !append && wallets.length === 0 && categories.length === 0
         ? Promise.all([
             fetchCachedJson<Wallet[]>("/api/wallets"),
             fetchCachedJson<Category[]>("/api/categories"),
           ])
-        : Promise.resolve(null);
-      const [txRes, references] = await Promise.all([txRequest, referenceRequests]);
+        : null;
+      const txRes = await txRequest;
       if (!txRes.ok) throw new Error("Không thể tải lịch sử giao dịch.");
       const txPage = await txRes.json();
       const items = Array.isArray(txPage?.items) ? txPage.items : [];
       setTransactions((current) => append ? [...current, ...items] : items);
       setNextCursor(txPage?.nextCursor || null);
       setHasMore(txPage?.hasMore === true);
-      if (references) {
-        const [walletData, categoryData] = references;
-        setWallets(Array.isArray(walletData) ? walletData : []);
-        setCategories(Array.isArray(categoryData) ? categoryData : []);
+      if (!append) {
+        const userId = window.localStorage.getItem("finfuture_user_id");
+        if (userId) {
+          try {
+            const cacheKey = `finfuture_transactions_cache_v1:${userId}:${params.toString()}`;
+            window.localStorage.setItem(cacheKey, JSON.stringify({ savedAt: Date.now(), items, nextCursor: txPage?.nextCursor || null, hasMore: txPage?.hasMore === true }));
+          } catch { /* Cache is optional; live history remains available. */ }
+        }
+      }
+      if (referenceRequests) {
+        void referenceRequests.then(([walletData, categoryData]) => {
+          setWallets(Array.isArray(walletData) ? walletData : []);
+          setCategories(Array.isArray(categoryData) ? categoryData : []);
+        }).catch(() => {
+          // Transaction history should not wait for optional reference data.
+        });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "\u0110\u00e3 x\u1ea3y ra l\u1ed7i.");
@@ -80,8 +92,35 @@ export default function TransactionsPage() {
   }
 
   useEffect(() => {
-    const timer = window.setTimeout(() => { void loadData(); }, query ? 250 : 0);
-    return () => window.clearTimeout(timer);
+    let controller: AbortController | null = null;
+    const params = new URLSearchParams({ paginated: "1", limit: "30", type: filterType, q: query.trim() });
+    if (fromDate) params.set("from", fromDate);
+    if (toDate) params.set("to", toDate);
+    const userId = window.localStorage.getItem("finfuture_user_id");
+    if (userId) {
+      try {
+        const cacheKey = `finfuture_transactions_cache_v1:${userId}:${params.toString()}`;
+        const cached = window.localStorage.getItem(cacheKey);
+        if (cached) {
+          const snapshot = JSON.parse(cached);
+          const age = Date.now() - Number(snapshot.savedAt || 0);
+          if (age >= 0 && age < 7 * 24 * 60 * 60 * 1000 && Array.isArray(snapshot.items)) {
+            setTransactions(snapshot.items);
+            setNextCursor(snapshot.nextCursor || null);
+            setHasMore(snapshot.hasMore === true);
+            setLoading(false);
+          }
+        }
+      } catch { /* Ignore an invalid local snapshot and load from the server. */ }
+    }
+    const timer = window.setTimeout(() => {
+      controller = new AbortController();
+      void loadData(null, controller.signal);
+    }, query ? 250 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller?.abort();
+    };
   }, [query, filterType, fromDate, toDate]);
 
   const filtered = transactions;

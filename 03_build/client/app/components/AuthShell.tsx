@@ -17,7 +17,7 @@ const primaryNavigation = [
   { href: "/reports", label: "Báo cáo", advanced: true },
   { href: "/categories", label: "Danh mục", advanced: true },
   { href: "/investments", label: "Đầu tư AI", advanced: true },
-  { href: "/assistant", label: "Trợ lý AI" },
+  { href: "/assistant", label: "Trợ lý AI", advanced: true },
   { href: "/settings", label: "Cài đặt" },
   { href: "/settings/ai", label: "Cấu hình AI" },
 ];
@@ -51,6 +51,11 @@ useEffect(() => {
 
   useEffect(() => {
     let active = true;
+    // Restore the last signed-in shell immediately; protected APIs still validate
+    // the real server session before returning account data.
+    if (window.localStorage.getItem("finfuture_user_id")) {
+      setAuthState("authenticated");
+    }
     async function verifySession() {
       try {
         const response = await fetch("/api/auth/me", { cache: "no-store" });
@@ -70,6 +75,15 @@ useEffect(() => {
     }
     verifySession();
     return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const syncAdvancedFeatures = (event: Event) => {
+      const enabled = (event as CustomEvent<{ enabled?: boolean }>).detail?.enabled;
+      if (typeof enabled === "boolean") setAdvancedFeatures(enabled);
+    };
+    window.addEventListener("finfuture:advanced-features-changed", syncAdvancedFeatures);
+    return () => window.removeEventListener("finfuture:advanced-features-changed", syncAdvancedFeatures);
   }, []);
 
   useEffect(() => {
