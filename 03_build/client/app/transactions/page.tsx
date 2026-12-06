@@ -28,6 +28,9 @@ export default function TransactionsPage() {
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [filterType, setFilterType] = useState<"all" | "Income" | "Expense" | "Transfer">("all");
@@ -37,45 +40,43 @@ export default function TransactionsPage() {
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState("");
 
-  async function loadData() {
+  async function loadData(cursor?: string | null, signal?: AbortSignal) {
+    const append = Boolean(cursor);
     try {
+      if (append) setLoadingMore(true);
+      else setLoading(true);
       setError("");
+      const params = new URLSearchParams({ paginated: "1", limit: "30", type: filterType, q: query.trim() });
+      if (fromDate) params.set("from", fromDate);
+      if (toDate) params.set("to", toDate);
+      if (cursor) params.set("cursor", cursor);
       const [txRes, walletRes, categoryRes] = await Promise.all([
-        fetch("/api/transactions"),
-        fetch("/api/wallets"),
-        fetch("/api/categories"),
+        fetch(`/api/transactions?${params.toString()}`, { cache: "no-store" }),
+        fetch("/api/wallets", { cache: "no-store" }),
+        fetch("/api/categories", { cache: "no-store" }),
       ]);
-      if (!txRes.ok || !walletRes.ok || !categoryRes.ok) throw new Error("Không thể tải lịch sử giao dịch.");
-      const [tx, walletData, categoryData] = await Promise.all([txRes.json(), walletRes.json(), categoryRes.json()]);
-      setTransactions(Array.isArray(tx) ? tx : []);
+      if (!txRes.ok || !walletRes.ok || !categoryRes.ok) throw new Error("Kh\u00f4ng th\u1ec3 t\u1ea3i l\u1ecbch s\u1eed giao d\u1ecbch.");
+      const [txPage, walletData, categoryData] = await Promise.all([txRes.json(), walletRes.json(), categoryRes.json()]);
+      const items = Array.isArray(txPage?.items) ? txPage.items : [];
+      setTransactions((current) => append ? [...current, ...items] : items);
+      setNextCursor(txPage?.nextCursor || null);
+      setHasMore(txPage?.hasMore === true);
       setWallets(Array.isArray(walletData) ? walletData : []);
       setCategories(Array.isArray(categoryData) ? categoryData : []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Đã xảy ra lỗi.");
+      setError(err instanceof Error ? err.message : "\u0110\u00e3 x\u1ea3y ra l\u1ed7i.");
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   }
 
-  useEffect(() => { void loadData(); }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void loadData(); }, query ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [query, filterType, fromDate, toDate]);
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase("vi");
-    return [...transactions]
-      .filter((tx) => filterType === "all" || tx.type === filterType)
-      .filter((tx) => {
-        const day = new Date(tx.date).toISOString().slice(0, 10);
-        return (!fromDate || day >= fromDate) && (!toDate || day <= toDate);
-      })
-      .filter((tx) => {
-        if (!needle) return true;
-        const wallet = wallets.find((item) => item._id === tx.wallet_id);
-        const target = wallets.find((item) => item._id === tx.transfer_to_wallet_id);
-        return [tx.description, tx.category, wallet?.name, target?.name, tx.type]
-          .some((value) => String(value || "").toLocaleLowerCase("vi").includes(needle));
-      })
-      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [transactions, wallets, query, filterType, fromDate, toDate]);
+  const filtered = transactions;
 
   const totals = useMemo(() => ({
     income: filtered.filter((tx) => tx.type === "Income").reduce((sum, tx) => sum + Number(tx.amount || 0), 0),
@@ -197,6 +198,7 @@ export default function TransactionsPage() {
             })}
           </div>
         )}
+        {hasMore && <div className="border-t border-gray-100 p-4 text-center dark:border-slate-800"><button type="button" disabled={loadingMore} onClick={() => nextCursor && void loadData(nextCursor)} className="rounded-xl border border-gray-200 px-5 py-2.5 text-sm font-semibold text-blue-600 disabled:opacity-50 dark:border-slate-700">{loadingMore ? "?ang t?i..." : "T?i th?m giao d?ch"}</button></div>}
       </section>
 
       {editing && <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditing(null); }}>

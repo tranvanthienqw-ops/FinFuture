@@ -1,4 +1,4 @@
-import mongoose, { Schema, Document } from 'mongoose';
+﻿import mongoose, { Schema, Document } from 'mongoose';
 
 export interface ITransaction extends Document {
   user_id: mongoose.Types.ObjectId;
@@ -26,6 +26,9 @@ const TransactionSchema: Schema = new Schema({
   batch_index: { type: Number }
 });
 
+TransactionSchema.index({ user_id: 1, date: -1, _id: -1 });
+TransactionSchema.index({ user_id: 1, type: 1, date: -1 });
+TransactionSchema.index({ user_id: 1, wallet_id: 1, date: -1 });
 TransactionSchema.index(
   { user_id: 1, batch_id: 1, batch_index: 1 },
   { unique: true, partialFilterExpression: { batch_id: { $type: "string" } } }
