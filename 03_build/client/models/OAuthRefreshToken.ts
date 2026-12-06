@@ -4,6 +4,7 @@ export interface IOAuthRefreshToken extends Document {
   token_hash: string;
   client_id: string;
   user_id: mongoose.Types.ObjectId;
+  allowed_user_id: mongoose.Types.ObjectId;
   scope: string;
   resource: string;
   expires_at: Date;
@@ -15,6 +16,7 @@ const OAuthRefreshTokenSchema = new Schema<IOAuthRefreshToken>({
   token_hash: { type: String, required: true, unique: true },
   client_id: { type: String, required: true, index: true },
   user_id: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  allowed_user_id: { type: mongoose.Schema.Types.ObjectId, ref: "McpAllowedUser", required: true, index: true },
   scope: { type: String, required: true },
   resource: { type: String, required: true },
   expires_at: { type: Date, required: true },

@@ -12,7 +12,7 @@ export async function GET() {
 
     await dbConnect();
     const ownerId = new mongoose.Types.ObjectId(userId);
-    const wallets = await Wallet.find({ user_id: ownerId });
+    const wallets = await Wallet.find({ user_id: ownerId }).select("_id user_id name type balance opening_balance createdAt");
 
     // Backfill wallets created before automatic transaction accounting was added.
     const initialized = await Promise.all(

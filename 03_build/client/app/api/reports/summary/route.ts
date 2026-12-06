@@ -36,20 +36,26 @@ export async function GET(req: Request) {
     const start = getRange(range, now, timezoneOffset);
     const match: Record<string, any> = { user_id: new mongoose.Types.ObjectId(userId) };
     match.date = start ? { $gte: start, $lte: now } : { $lte: now };
-    const [totals, categories, recent, count] = await Promise.all([
-      Transaction.aggregate([
-        { $match: match },
-        { $group: { _id: "$type", total: { $sum: "$amount" }, count: { $sum: 1 } } }
-      ]),
-      Transaction.aggregate([
-        { $match: { ...match, type: "Expense" } },
-        { $group: { _id: "$category", total: { $sum: "$amount" }, count: { $sum: 1 } } },
-        { $sort: { total: -1 } }, { $limit: 12 }
-      ]),
-      Transaction.find(match).select("_id amount date type category description wallet_id transfer_to_wallet_id")
-        .sort({ date: -1, _id: -1 }).limit(10).lean(),
-      Transaction.countDocuments(match)
+    const [summary] = await Transaction.aggregate([
+      { $match: match },
+      { $facet: {
+        totals: [{ $group: { _id: "$type", total: { $sum: "$amount" }, count: { $sum: 1 } } }],
+        categories: [
+          { $match: { type: "Expense" } },
+          { $group: { _id: "$category", total: { $sum: "$amount" }, count: { $sum: 1 } } },
+          { $sort: { total: -1 } }, { $limit: 12 }
+        ],
+        recent: [
+          { $sort: { date: -1, _id: -1 } }, { $limit: 10 },
+          { $project: { _id: 1, amount: 1, date: 1, type: 1, category: 1, description: 1, wallet_id: 1, transfer_to_wallet_id: 1 } }
+        ],
+        count: [{ $count: "total" }]
+      } }
     ]);
+    const totals = summary?.totals || [];
+    const categories = summary?.categories || [];
+    const recent = summary?.recent || [];
+    const count = Number(summary?.count?.[0]?.total || 0);
     const byType = new Map(totals.map((item: any) => [item._id, item]));
     const income = byType.get("Income") as any;
     const expense = byType.get("Expense") as any;

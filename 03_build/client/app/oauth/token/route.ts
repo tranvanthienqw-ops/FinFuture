@@ -3,6 +3,7 @@ import dbConnect from "@/lib/mongodb";
 import OAuthClient from "@/models/OAuthClient";
 import OAuthAuthorizationCode from "@/models/OAuthAuthorizationCode";
 import OAuthRefreshToken from "@/models/OAuthRefreshToken";
+import McpAllowedUser from "@/models/McpAllowedUser";
 import {
   constantTimeEqual,
   issueMcpAccessToken,
@@ -18,13 +19,14 @@ export const dynamic = "force-dynamic";
 const noStore = { "Cache-Control": "no-store", Pragma: "no-cache" };
 const tokenError = (error: string, status = 400) => NextResponse.json({ error }, { status, headers: noStore });
 
-async function issueTokenPair(input: { userId: string; clientId: string; scope: string; resource: string }) {
+async function issueTokenPair(input: { userId: string; clientId: string; scope: string; resource: string; grantId: string }) {
   const accessToken = issueMcpAccessToken(input);
   const refreshToken = randomOpaqueToken(48);
   await OAuthRefreshToken.create({
     token_hash: sha256(refreshToken),
     client_id: input.clientId,
     user_id: input.userId,
+    allowed_user_id: input.grantId,
     scope: input.scope,
     resource: input.resource,
     expires_at: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000)
@@ -66,7 +68,7 @@ export async function POST(req: Request) {
         consumed_at: null,
         expires_at: { $gt: new Date() }
       });
-      if (!record) return tokenError("invalid_grant");
+      if (!record || !record.allowed_user_id || !(await McpAllowedUser.exists({ _id: record.allowed_user_id, owner_user_id: record.user_id, enabled: true }))) return tokenError("invalid_grant");
 
       const verifierChallenge = sha256(verifier);
       if (!constantTimeEqual(verifierChallenge, record.code_challenge)) return tokenError("invalid_grant");
@@ -80,6 +82,7 @@ export async function POST(req: Request) {
       const result = await issueTokenPair({
         userId: String(record.user_id),
         clientId,
+        grantId: String(record.allowed_user_id),
         scope: record.scope,
         resource
       });
@@ -98,7 +101,7 @@ export async function POST(req: Request) {
         revoked_at: null,
         expires_at: { $gt: new Date() }
       });
-      if (!record) return tokenError("invalid_grant");
+      if (!record || !record.allowed_user_id || !(await McpAllowedUser.exists({ _id: record.allowed_user_id, owner_user_id: record.user_id, enabled: true }))) return tokenError("invalid_grant");
 
       const consumed = await OAuthRefreshToken.updateOne(
         { _id: record._id, used_at: null, revoked_at: null, expires_at: { $gt: new Date() } },
@@ -109,6 +112,7 @@ export async function POST(req: Request) {
       const result = await issueTokenPair({
         userId: String(record.user_id),
         clientId,
+        grantId: String(record.allowed_user_id),
         scope: record.scope,
         resource
       });

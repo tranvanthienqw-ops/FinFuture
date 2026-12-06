@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { emitAppSignal } from "../../lib/app-signals";
+import { fetchCachedJson } from "../../lib/reference-data-cache";
 
 type Transaction = {
   _id: string;
@@ -54,8 +55,8 @@ export default function TransactionsPage() {
       // Reference data is stable across filters; avoid reloading it on every search.
       const referenceRequests = !append && wallets.length === 0 && categories.length === 0
         ? Promise.all([
-            fetch("/api/wallets", { cache: "no-store", signal }),
-            fetch("/api/categories", { cache: "no-store", signal }),
+            fetchCachedJson<Wallet[]>("/api/wallets"),
+            fetchCachedJson<Category[]>("/api/categories"),
           ])
         : Promise.resolve(null);
       const [txRes, references] = await Promise.all([txRequest, referenceRequests]);
@@ -66,9 +67,7 @@ export default function TransactionsPage() {
       setNextCursor(txPage?.nextCursor || null);
       setHasMore(txPage?.hasMore === true);
       if (references) {
-        const [walletRes, categoryRes] = references;
-        if (!walletRes.ok || !categoryRes.ok) throw new Error("Không thể tải ví và danh mục.");
-        const [walletData, categoryData] = await Promise.all([walletRes.json(), categoryRes.json()]);
+        const [walletData, categoryData] = references;
         setWallets(Array.isArray(walletData) ? walletData : []);
         setCategories(Array.isArray(categoryData) ? categoryData : []);
       }

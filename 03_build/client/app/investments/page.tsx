@@ -1,4 +1,5 @@
 "use client";
+import { fetchCachedJson } from "../../lib/reference-data-cache";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -92,13 +93,13 @@ export default function InvestmentsPage() {
     setLoadError("");
     try {
       const results = await Promise.all([
-        fetch("/api/wallets", { cache: "no-store" }),
-        fetch("/api/transactions", { cache: "no-store" })
+        fetchCachedJson<any[]>("/api/wallets"),
+        fetch(`/api/transactions?since=${encodeURIComponent(new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString())}`, { cache: "no-store" })
       ]);
-      if (!results[0].ok || !results[1].ok) {
+      if (!results[1].ok) {
         throw new Error("Không thể tải dữ liệu tài chính. Hãy đăng nhập lại hoặc kiểm tra kết nối cơ sở dữ liệu.");
       }
-      const walletData = await results[0].json();
+      const walletData = results[0];
       const transactionData = await results[1].json();
       setWallets(Array.isArray(walletData) ? walletData : []);
       setTransactions(Array.isArray(transactionData) ? transactionData : []);

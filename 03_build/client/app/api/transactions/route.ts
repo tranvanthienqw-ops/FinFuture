@@ -49,8 +49,14 @@ export async function GET(req: Request) {
     }
     if (type && ["Income", "Expense", "Transfer"].includes(type)) query.type = type;
     else if (type && type !== "all") return NextResponse.json({ message: "Loại giao dịch không hợp lệ" }, { status: 400 });
+    const since = searchParams.get("since");
+    if (since) {
+      const parsed = new Date(since);
+      if (!Number.isFinite(parsed.getTime())) return NextResponse.json({ message: "Mốc thời gian không hợp lệ" }, { status: 400 });
+      query.date = { ...(query.date || {}), $gte: parsed };
+    }
     if (from || to) {
-      const date: Record<string, Date> = {};
+      const date: Record<string, Date> = { ...(query.date || {}) };
       if (from) { const parsed = new Date(`${from}T00:00:00.000Z`); if (!Number.isFinite(parsed.getTime())) return NextResponse.json({ message: "Ngày bắt đầu không hợp lệ" }, { status: 400 }); date.$gte = parsed; }
       if (to) { const parsed = new Date(`${to}T23:59:59.999Z`); if (!Number.isFinite(parsed.getTime())) return NextResponse.json({ message: "Ngày kết thúc không hợp lệ" }, { status: 400 }); date.$lte = parsed; }
       query.date = date;

@@ -1,7 +1,8 @@
-"use client";
+﻿"use client";
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { fetchCachedJson, invalidateReferenceData } from "../../lib/reference-data-cache";
 
 export default function CategoriesPage() {
   const [categories, setCategories] = useState<any[]>([]);
@@ -24,9 +25,7 @@ export default function CategoriesPage() {
   async function loadCategories() {
     try {
       setError(null);
-      const res = await fetch(`/api/categories`, {  });
-      if (!res.ok) throw new Error('Failed to load categories');
-      const data = await res.json();
+      const data = await fetchCachedJson<any[]>("/api/categories");
       setCategories(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error');
@@ -56,6 +55,7 @@ export default function CategoriesPage() {
       } else {
         setCategories([data, ...categories]);
       }
+      invalidateReferenceData("/api/categories");
       resetForm();
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Unknown error');
@@ -71,6 +71,7 @@ export default function CategoriesPage() {
       });
       if (!res.ok) throw new Error('Failed to delete category');
       setCategories(categories.filter(c => c._id !== id));
+      invalidateReferenceData("/api/categories");
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error');
     }

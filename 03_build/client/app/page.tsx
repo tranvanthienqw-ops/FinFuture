@@ -1,6 +1,7 @@
 "use client";
+import { fetchCachedJson } from "../lib/reference-data-cache";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import QuickTransactionForm from "./components/QuickTransactionForm";
@@ -32,7 +33,9 @@ function Icon({ name }: { name: "wallet" | "up" | "down" | "plus" | "arrow" | "s
 
 export default function Home() {
   const [wallets, setWallets] = useState<any[]>([]);
-  const [transactions, setTransactions] = useState<any[]>([]);
+  const [recentTransactions, setRecentTransactions] = useState<any[]>([]);
+  const [dashboardSummary, setDashboardSummary] = useState<any | null>(null);
+  const summaryRequestRef = useRef(0);
   const [categories, setCategories] = useState<any[]>([]);
   const [budgets, setBudgets] = useState<any[]>([]);
   const [savings, setSavings] = useState<any[]>([]);
@@ -43,10 +46,23 @@ export default function Home() {
   const [newWallet, setNewWallet] = useState({ name: "", type: "Cash", balance: "" });
   const [activeTab, setActiveTab] = useState<"overview" | "wallets" | "calendar">("overview");
   const [period, setPeriod] = useState<"month" | "3m" | "6m" | "year" | "all">("month");
+  const [calendarRefreshToken, setCalendarRefreshToken] = useState(0);
   const [hideBalance, setHideBalance] = useState(false);
   const [showGettingStarted, setShowGettingStarted] = useState(true);
   const [advancedFeatures, setAdvancedFeatures] = useState(false);
   const [cacheReady, setCacheReady] = useState(false);
+
+  async function refreshDashboardSummary(selectedPeriod = period) {
+    const requestId = ++summaryRequestRef.current;
+    const response = await fetch(`/api/dashboard/summary?period=${selectedPeriod}&tzOffset=${new Date().getTimezoneOffset()}`, { cache: "no-store" });
+    if (!response.ok) throw new Error("Không thể tải số liệu tổng quan.");
+    const data = await response.json();
+    if (requestId === summaryRequestRef.current) {
+      setDashboardSummary(data);
+      setRecentTransactions(Array.isArray(data.recentTransactions) ? data.recentTransactions : []);
+    }
+    return data;
+  }
 
   useEffect(() => {
     setShowGettingStarted(window.localStorage.getItem("finfuture_onboarding_dismissed") !== "1");
@@ -64,7 +80,8 @@ export default function Home() {
           const age = Date.now() - Number(snapshot.savedAt || 0);
           if (age >= 0 && age < 7 * 24 * 60 * 60 * 1000) {
             setWallets(Array.isArray(snapshot.wallets) ? snapshot.wallets : []);
-            setTransactions(Array.isArray(snapshot.transactions) ? snapshot.transactions : []);
+            setRecentTransactions(Array.isArray(snapshot.recentTransactions) ? snapshot.recentTransactions : (Array.isArray(snapshot.transactions) ? snapshot.transactions.slice(0, 6) : []));
+            if (snapshot.dashboardSummary) setDashboardSummary(snapshot.dashboardSummary);
             hasCache = true;
             setLoading(false);
           }
@@ -83,28 +100,26 @@ export default function Home() {
             const age = Date.now() - Number(snapshot?.savedAt || 0);
             if (snapshot && age >= 0 && age < 7 * 24 * 60 * 60 * 1000 && active) {
               setWallets(Array.isArray(snapshot.wallets) ? snapshot.wallets : []);
-              setTransactions(Array.isArray(snapshot.transactions) ? snapshot.transactions : []);
+              setRecentTransactions(Array.isArray(snapshot.recentTransactions) ? snapshot.recentTransactions : (Array.isArray(snapshot.transactions) ? snapshot.transactions.slice(0, 6) : []));
+              if (snapshot.dashboardSummary) setDashboardSummary(snapshot.dashboardSummary);
               hasCache = true;
               setLoading(false);
             }
           } catch { /* IndexedDB may be unavailable; network remains authoritative. */ }
         }
-        const [preferencesResponse, transactionResponse, walletResponse] = await Promise.all([
+        const [preferencesResponse, walletResponse, summaryData] = await Promise.all([
           fetch("/api/user/preferences", { cache: "no-store" }),
-          fetch("/api/transactions", { cache: "no-store" }),
-          fetch("/api/wallets", { cache: "no-store" })
+          fetchCachedJson<any[]>("/api/wallets").then((data) => ({ ok: true, json: async () => data })),
+          refreshDashboardSummary(period)
         ]);
-        const [preferences, transactionData, walletData] = await Promise.all([
+        const [preferences, walletData] = await Promise.all([
           preferencesResponse.ok ? preferencesResponse.json() : null,
-          transactionResponse.ok ? transactionResponse.json() : [],
           walletResponse.ok ? walletResponse.json() : []
         ]);
         if (!active) return;
         const enabled = preferences?.advancedFeatures === true;
-        const safeTransactions = Array.isArray(transactionData) ? transactionData : [];
         const safeWallets = Array.isArray(walletData) ? walletData : [];
         setAdvancedFeatures(enabled);
-        setTransactions(safeTransactions);
         setWallets(safeWallets);
         // Render the dashboard as soon as its core data is ready.
         // Secondary budget/category data can finish loading in the background.
@@ -118,10 +133,8 @@ export default function Home() {
                 _id: wallet._id, name: wallet.name, balance: wallet.balance,
                 opening_balance: wallet.opening_balance, createdAt: wallet.createdAt
               })),
-              transactions: safeTransactions.slice(0, 1000).map((tx: any) => ({
-                _id: tx._id, amount: tx.amount, date: tx.date, type: tx.type,
-                category: tx.category, description: tx.description
-              }))
+              dashboardSummary: summaryData,
+              recentTransactions: Array.isArray(summaryData?.recentTransactions) ? summaryData.recentTransactions : []
             };
             window.localStorage.setItem(cacheKey, JSON.stringify(snapshot));
             if (userId) void writeDashboardCache(userId, snapshot).catch(() => {});
@@ -129,7 +142,7 @@ export default function Home() {
         }
 
         const [categoryResponse, savingsResponse] = await Promise.all([
-          fetch("/api/categories", { cache: "no-store" }),
+          fetchCachedJson<any[]>("/api/categories").then((data) => ({ ok: true, json: async () => data })),
           fetch("/api/savings", { cache: "no-store" })
         ]);
         const [categoryData, savingsData] = await Promise.all([
@@ -159,6 +172,17 @@ export default function Home() {
     return () => { active = false; };
   }, []);
 
+  const initialPeriodEffectRef = useRef(true);
+  useEffect(() => {
+    if (initialPeriodEffectRef.current) {
+      initialPeriodEffectRef.current = false;
+      return;
+    }
+    void refreshDashboardSummary(period).catch((err) => {
+      setError(err instanceof Error ? err.message : "Không thể cập nhật số liệu.");
+    });
+  }, [period]);
+
   useEffect(() => {
     if (!cacheReady) return;
     const userId = window.localStorage.getItem("finfuture_user_id");
@@ -170,15 +194,13 @@ export default function Home() {
           _id: wallet._id, name: wallet.name, balance: wallet.balance,
           opening_balance: wallet.opening_balance, createdAt: wallet.createdAt
         })),
-        transactions: transactions.slice(0, 1000).map((tx: any) => ({
-          _id: tx._id, amount: tx.amount, date: tx.date, type: tx.type,
-          category: tx.category, description: tx.description
-        }))
+        dashboardSummary,
+        recentTransactions
       };
       window.localStorage.setItem(`finfuture_dashboard_cache_v1:${userId}`, JSON.stringify(snapshot));
       void writeDashboardCache(userId, snapshot).catch(() => {});
     } catch { /* Storage can be unavailable or full; live data still works. */ }
-  }, [cacheReady, wallets, transactions]);
+  }, [cacheReady, wallets, dashboardSummary, recentTransactions]);
 
   function dismissGettingStarted() {
     window.localStorage.setItem("finfuture_onboarding_dismissed", "1");
@@ -191,14 +213,13 @@ export default function Home() {
     try {
       setError(null);
       const responses = await Promise.all([
-        fetch("/api/wallets"), fetch("/api/transactions"),
-        fetch("/api/categories"), fetch("/api/budgets"), fetch("/api/savings")
+        fetch("/api/wallets"), fetch("/api/categories"), fetch("/api/budgets"), fetch("/api/savings")
       ]);
       if (responses.some((response) => !response.ok)) throw new Error("Không thể tải dữ liệu. Vui lòng tải lại trang.");
-      const [walletData, transactionData, categoryData, budgetData, savingsData] = await Promise.all(responses.map((response) => response.json()));
+      const [walletData, categoryData, budgetData, savingsData] = await Promise.all(responses.map((response) => response.json()));
       setWallets(walletData);
-      setTransactions(transactionData);
       setCategories(categoryData);
+      await refreshDashboardSummary(period);
       setBudgets(budgetData);
       setSavings(savingsData);
     } catch (err) {
@@ -244,60 +265,47 @@ export default function Home() {
   }
 
   const totalBalance = wallets.reduce((sum, wallet) => sum + Number(wallet.balance || 0), 0);
-  const periodTransactions = useMemo(() => {
-    const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), 1);
-    if (period === "3m") start.setMonth(now.getMonth() - 2);
-    if (period === "6m") start.setMonth(now.getMonth() - 5);
-    if (period === "year") start.setMonth(0, 1);
-    if (period === "all") return transactions;
-    return transactions.filter((tx) => new Date(tx.date) >= start && new Date(tx.date) <= now);
-  }, [transactions, period]);
-  const totalIncome = periodTransactions.filter((tx) => tx.type === "Income").reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
-  const totalExpense = periodTransactions.filter((tx) => tx.type === "Expense").reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
+  const periodSummary = dashboardSummary?.periodSummary || {};
+  const totalIncome = Number(periodSummary.income || 0);
+  const totalExpense = Number(periodSummary.expense || 0);
   const netCashflow = totalIncome - totalExpense;
   const savingsRate = totalIncome > 0 ? Math.round((netCashflow / totalIncome) * 100) : 0;
-  const expenseByCategory = periodTransactions.filter((tx) => tx.type === "Expense").reduce((map: Record<string, number>, tx) => {
-    const key = tx.category || "Khác";
-    map[key] = (map[key] || 0) + Number(tx.amount || 0);
-    return map;
-  }, {});
-  const topExpense = Object.entries(expenseByCategory).sort((a, b) => b[1] - a[1])[0];
-  const recentTransactions = useMemo(
-    () => [...transactions].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 6),
-    [transactions]
-  );
+  const topExpense = [...(periodSummary.expenseByCategory || [])]
+    .sort((a: any, b: any) => Number(b.total || 0) - Number(a.total || 0))
+    .map((item: any) => [item.category, Number(item.total || 0)] as [string, number])[0];
+  const periodTransactionCount = Number(periodSummary.transactionCount || 0);
+  const hasTransactions = Number(dashboardSummary?.allTimeCount || recentTransactions.length) > 0;
 
   const monthlyFlow = useMemo(() => {
     const now = new Date();
+    const grouped = Array.isArray(dashboardSummary?.monthlyFlow) ? dashboardSummary.monthlyFlow : [];
     return Array.from({ length: 6 }, (_, index) => {
       const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
-      const monthTransactions = transactions.filter((tx) => {
-        const txDate = new Date(tx.date);
-        return txDate.getFullYear() === date.getFullYear() && txDate.getMonth() === date.getMonth();
-      });
+      const data = grouped.find((item: any) => Number(item.year) === date.getFullYear() && Number(item.month) === date.getMonth() + 1);
       return {
         label: monthLabel(date),
-        income: monthTransactions.filter((tx) => tx.type === "Income").reduce((sum, tx) => sum + Number(tx.amount || 0), 0),
-        expense: monthTransactions.filter((tx) => tx.type === "Expense").reduce((sum, tx) => sum + Number(tx.amount || 0), 0),
+        income: Number(data?.income || 0),
+        expense: Number(data?.expense || 0),
         current: date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear(),
       };
     });
-  }, [transactions]);
+  }, [dashboardSummary]);
 
   const assetHistory = useMemo(() => {
     const now = new Date();
+    const grouped = Array.isArray(dashboardSummary?.monthlyFlow) ? dashboardSummary.monthlyFlow : [];
+    let cumulativeFlow = Number(dashboardSummary?.assetBaseFlow || 0);
     return Array.from({ length: 6 }, (_, index) => {
       const monthStart = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
+      const monthData = grouped.find((item: any) => Number(item.year) === monthStart.getFullYear() && Number(item.month) === monthStart.getMonth() + 1);
+      cumulativeFlow += Number(monthData?.income || 0) - Number(monthData?.expense || 0);
       const cutoff = index === 5 ? now : new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0, 23, 59, 59, 999);
       const eligibleWallets = wallets.filter((wallet) => !wallet.createdAt || new Date(wallet.createdAt) <= cutoff);
       const openingTotal = eligibleWallets.reduce((sum, wallet) => sum + Number(wallet.opening_balance ?? wallet.balance ?? 0), 0);
-      const flowTotal = transactions.filter((tx) => new Date(tx.date) <= cutoff && (tx.type === "Income" || tx.type === "Expense"))
-        .reduce((sum, tx) => sum + (tx.type === "Income" ? 1 : -1) * Number(tx.amount || 0), 0);
-      const value = index === 5 ? totalBalance : openingTotal + flowTotal;
+      const value = index === 5 ? totalBalance : openingTotal + cumulativeFlow;
       return { label: monthLabel(monthStart), value: Math.max(0, value), current: index === 5 };
     });
-  }, [wallets, transactions, totalBalance]);
+  }, [wallets, dashboardSummary, totalBalance]);
   const assetChartMax = Math.max(1, ...assetHistory.map((point) => point.value));
   const chartMax = Math.max(1, ...monthlyFlow.flatMap((month) => [month.income, month.expense]));
   const activeBudgets = budgets.filter((budget) => {
@@ -309,17 +317,21 @@ export default function Home() {
   }).slice(0, 4);
 
   function handleQuickTransactionSaved(transaction: any, walletId: string, amount: number, type: string) {
-    setTransactions((current) => [transaction, ...current]);
+    setRecentTransactions((current) => [transaction, ...current].slice(0, 6));
+    setCalendarRefreshToken((current) => current + 1);
     setWallets((current) => current.map((wallet) => String(wallet._id) === String(walletId)
       ? { ...wallet, balance: (Number(wallet.balance) || 0) + (type === "Income" ? amount : -amount) }
       : wallet));
+    void refreshDashboardSummary(period).catch(() => {});
   }
 
   function handleQuickTransactionBatchUndone(batchId: string, walletId: string, net: number) {
-    setTransactions((current) => current.filter((transaction) => transaction.batch_id !== batchId));
+    setRecentTransactions((current) => current.filter((transaction) => transaction.batch_id !== batchId));
+    setCalendarRefreshToken((current) => current + 1);
     setWallets((current) => current.map((wallet) => String(wallet._id) === String(walletId)
       ? { ...wallet, balance: (Number(wallet.balance) || 0) - net }
       : wallet));
+    void refreshDashboardSummary(period).catch(() => {});
   }
 
   if (loading) {
@@ -329,7 +341,7 @@ export default function Home() {
   return (
     <main className="ff-dashboard">
       {error && <div className="ff-error">{error}</div>}
-      <QuickTransactionForm wallets={wallets} transactions={transactions} onSaved={handleQuickTransactionSaved} onBatchUndone={handleQuickTransactionBatchUndone} />
+      <QuickTransactionForm wallets={wallets} monthTotals={dashboardSummary?.quickMonthTotals || { income: 0, expense: 0 }} onSaved={handleQuickTransactionSaved} onBatchUndone={handleQuickTransactionBatchUndone} />
 
       <section className="ff-projected-net-card">
         <div><span className="ff-card-kicker">DỰ BÁO TÀI SẢN</span><h2>Số dư ròng dự kiến</h2><p>Tiền gốc đã nằm trong số dư ví; dự báo cộng thêm phần lãi dự kiến khi khoản tiết kiệm đáo hạn</p></div>
@@ -363,9 +375,9 @@ export default function Home() {
               <span><strong>{wallets.length ? "Bạn đã tạo ví" : "Tạo ví đầu tiên"}</strong><small>Ví tiền mặt, ngân hàng hoặc ví điện tử</small></span>
               <span className="ff-step-arrow">›</span>
             </button>
-            <Link href="#quick-transaction" className={transactions.length ? "ff-start-step completed" : "ff-start-step"}>
-              <span className="ff-step-number">{transactions.length ? "✓" : "2"}</span>
-              <span><strong>{transactions.length ? "Đã có giao dịch" : "Ghi giao dịch đầu tiên"}</strong><small>Thêm một khoản thu nhập hoặc chi tiêu</small></span>
+            <Link href="#quick-transaction" className={hasTransactions ? "ff-start-step completed" : "ff-start-step"}>
+              <span className="ff-step-number">{hasTransactions ? "✓" : "2"}</span>
+              <span><strong>{hasTransactions ? "Đã có giao dịch" : "Ghi giao dịch đầu tiên"}</strong><small>Thêm một khoản thu nhập hoặc chi tiêu</small></span>
               <span className="ff-step-arrow">›</span>
             </Link>
             <Link href="/budgets" className="ff-start-step">
@@ -411,7 +423,7 @@ export default function Home() {
       <section className="ff-insight-grid">
         <article className="ff-insight-card"><span className="ff-insight-icon">✦</span><div><small>TỶ LỆ TIẾT KIỆM</small><strong className={savingsRate >= 0 ? "income-text" : "expense-text"}>{totalIncome > 0 ? `${savingsRate}%` : "—"}</strong><p>{totalIncome > 0 ? (savingsRate >= 20 ? "Bạn đang giữ lại một phần thu nhập tốt." : savingsRate >= 0 ? "Có thể tối ưu thêm khoản chi." : "Chi tiêu đang vượt thu nhập.") : "Chưa có thu nhập trong kỳ này."}</p></div></article>
         <article className="ff-insight-card"><span className="ff-insight-icon warm">◎</span><div><small>DANH MỤC CHI NHIỀU NHẤT</small><strong>{topExpense ? topExpense[0] : "Chưa có dữ liệu"}</strong><p>{topExpense ? `${money(topExpense[1])} trong kỳ đã chọn` : "Ghi nhận chi tiêu để xem phân tích."}</p></div></article>
-        <article className="ff-insight-card"><span className="ff-insight-icon blue">↗</span><div><small>SỐ GIAO DỊCH TRONG KỲ</small><strong>{periodTransactions.length}</strong><p>Không tính chuyển ví vào thu nhập hoặc chi tiêu.</p></div></article>
+        <article className="ff-insight-card"><span className="ff-insight-icon blue">↗</span><div><small>SỐ GIAO DỊCH TRONG KỲ</small><strong>{periodTransactionCount}</strong><p>Không tính chuyển ví vào thu nhập hoặc chi tiêu.</p></div></article>
       </section>
 
       <section className="ff-panel ff-asset-panel">
@@ -461,7 +473,7 @@ export default function Home() {
               </div>
             </div>
           </div>
-          {transactions.length === 0 && <div className="ff-chart-empty">Biểu đồ sẽ hiển thị khi bạn có giao dịch đầu tiên.</div>}
+          {!hasTransactions && <div className="ff-chart-empty">Biểu đồ sẽ hiển thị khi bạn có giao dịch đầu tiên.</div>}
         </div>
 
         <div className="ff-panel ff-net-panel">
@@ -484,7 +496,7 @@ export default function Home() {
           {activeTab === "overview" && <Link href="/transactions" className="ff-text-link">Xem tất cả <Icon name="arrow" /></Link>}
         </div>
 
-        {activeTab === "calendar" && <FinanceCalendar transactions={transactions} />}
+        {activeTab === "calendar" && <FinanceCalendar refreshToken={calendarRefreshToken} />}
 
         {activeTab === "overview" && (
           <div className="ff-activity-content">
@@ -497,9 +509,7 @@ export default function Home() {
             </div>
             {activeBudgets.length > 0 && <aside className="ff-budget-aside"><div className="ff-budget-title"><h3>Ngân sách đang theo dõi</h3><Link href="/budgets">Quản lý</Link></div>{activeBudgets.map((budget) => {
               const category = categories.find((item) => item._id === budget.category_id);
-              const start = new Date(budget.start_date);
-              const end = new Date(budget.end_date);
-              const spent = transactions.filter((tx) => tx.type === "Expense" && tx.category === category?.name && new Date(tx.date) >= start && new Date(tx.date) <= end && (!budget.wallet_id || tx.wallet_id === budget.wallet_id)).reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
+              const spent = Number(budget.spent || 0);
               const percent = budget.amount > 0 ? spent / budget.amount * 100 : 0;
               return <div className="ff-budget-row" key={budget._id}><div><strong>{category?.name || "Danh mục"}</strong><span>{money(spent)} / {money(budget.amount)}</span></div><div className="ff-budget-track"><i className={percent >= 100 ? "over" : percent >= 80 ? "warning" : ""} style={{ width: `${Math.min(percent, 100)}%` }} /></div><small>{percent.toFixed(0)}% đã sử dụng</small></div>;
             })}</aside>}
@@ -518,11 +528,11 @@ export default function Home() {
           <button type="button" role="tab" aria-selected={activeTab === "overview"} className={activeTab === "overview" ? "active" : ""} onClick={() => setActiveTab("overview")}>Tổng quan</button>
           <button type="button" role="tab" aria-selected={activeTab === "calendar"} className={activeTab === "calendar" ? "active" : ""} onClick={() => setActiveTab("calendar")}>Lịch tài chính</button>
         </div>
-        {activeTab === "calendar" ? <FinanceCalendar transactions={transactions} /> : <>
+        {activeTab === "calendar" ? <FinanceCalendar refreshToken={calendarRefreshToken} /> : <>
         <section className="ff-basic-summary-grid" aria-label="Tổng tài sản, tiền vào và tiền ra">
           <article className="ff-basic-stat assets"><div className="ff-basic-stat-top"><span className="ff-basic-stat-icon">◈</span><span>HIỆN TẠI</span></div><span className="ff-basic-stat-label">Tổng tài sản</span><strong>{hideBalance ? "••••••••" : money(totalBalance)}</strong><small>Số dư của {wallets.length} ví đang có</small></article>
-          <article className="ff-basic-stat income"><div className="ff-basic-stat-top"><span className="ff-basic-stat-icon">↙</span><span>THÁNG NÀY</span></div><span className="ff-basic-stat-label">Tiền vào</span><strong>{money(transactions.filter((tx) => tx.type === "Income" && new Date(tx.date).getMonth() === new Date().getMonth() && new Date(tx.date).getFullYear() === new Date().getFullYear()).reduce((sum, tx) => sum + Number(tx.amount || 0), 0))}</strong><small>Tổng thu nhập đã ghi nhận</small></article>
-          <article className="ff-basic-stat expense"><div className="ff-basic-stat-top"><span className="ff-basic-stat-icon">↗</span><span>THÁNG NÀY</span></div><span className="ff-basic-stat-label">Tiền ra</span><strong>{money(transactions.filter((tx) => tx.type === "Expense" && new Date(tx.date).getMonth() === new Date().getMonth() && new Date(tx.date).getFullYear() === new Date().getFullYear()).reduce((sum, tx) => sum + Number(tx.amount || 0), 0))}</strong><small>Tổng chi tiêu đã ghi nhận</small></article>
+          <article className="ff-basic-stat income"><div className="ff-basic-stat-top"><span className="ff-basic-stat-icon">↙</span><span>THÁNG NÀY</span></div><span className="ff-basic-stat-label">Tiền vào</span><strong>{money(Number(dashboardSummary?.quickMonthTotals?.income || 0))}</strong><small>Tổng thu nhập đã ghi nhận</small></article>
+          <article className="ff-basic-stat expense"><div className="ff-basic-stat-top"><span className="ff-basic-stat-icon">↗</span><span>THÁNG NÀY</span></div><span className="ff-basic-stat-label">Tiền ra</span><strong>{money(Number(dashboardSummary?.quickMonthTotals?.expense || 0))}</strong><small>Tổng chi tiêu đã ghi nhận</small></article>
         </section>
         </>}
       </>}

@@ -41,7 +41,8 @@ describe("GET /api/auth/me integration", () => {
       _id: { toString: () => "507f1f77bcf86cd799439011" },
       username: "Test User",
       email: "person@example.com",
-      currency_preference: "VND"
+      currency_preference: "VND",
+      advanced_features_enabled: true
     });
 
     const response = await GET();
@@ -50,9 +51,10 @@ describe("GET /api/auth/me integration", () => {
     expect(response.status).toBe(200);
     expect(dbConnectMock).toHaveBeenCalledOnce();
     expect(findByIdMock).toHaveBeenCalledWith("507f1f77bcf86cd799439011");
-    expect(selectMock).toHaveBeenCalledWith("_id username email currency_preference");
+    expect(selectMock).toHaveBeenCalledWith("_id username email currency_preference advanced_features_enabled");
     expect(body.user.email).toBe("person@example.com");
     expect(body.user.currency_preference).toBe("VND");
+    expect(body.user.advancedFeatures).toBe(true);
   });
 
   it("rejects a session whose user record no longer exists", async () => {

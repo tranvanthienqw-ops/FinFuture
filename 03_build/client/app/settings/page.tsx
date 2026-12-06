@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import SmartDetectionSettings from "../components/SmartDetectionSettings";
+import McpAccessSettings from "../components/McpAccessSettings";
 
 export default function SettingsPage() {
   const [advanced, setAdvanced] = useState(false);
@@ -51,5 +52,6 @@ export default function SettingsPage() {
     </section>
     {message && <p className="ff-settings-message">{message}</p>}
     <section className="ff-settings-card secondary"><div className="ff-settings-copy"><h2>Cấu hình trợ lý AI</h2><p>Kết nối Gemini hoặc Groq để trò chuyện với trợ lý tài chính.</p></div><Link href="/settings/ai">Mở cấu hình AI ↗</Link></section>
+    <McpAccessSettings />
   </main>;
 }

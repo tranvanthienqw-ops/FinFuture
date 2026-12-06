@@ -24,13 +24,15 @@ describe("FinFuture MCP OAuth access tokens", () => {
       userId: "507f1f77bcf86cd799439011",
       clientId: "test-client",
       scope: MCP_SCOPE + " " + MCP_WRITE_SCOPE,
-      resource: MCP_RESOURCE
+      resource: MCP_RESOURCE,
+      grantId: "507f1f77bcf86cd799439012"
     });
 
     expect(verifyMcpAccessToken("Bearer " + token)).toEqual({
       userId: "507f1f77bcf86cd799439011",
       clientId: "test-client",
-      scope: MCP_SCOPE + " " + MCP_WRITE_SCOPE
+      scope: MCP_SCOPE + " " + MCP_WRITE_SCOPE,
+      grantId: "507f1f77bcf86cd799439012"
     });
   });
 
@@ -39,7 +41,8 @@ describe("FinFuture MCP OAuth access tokens", () => {
       userId: "507f1f77bcf86cd799439011",
       clientId: "read-only-client",
       scope: MCP_SCOPE,
-      resource: MCP_RESOURCE
+      resource: MCP_RESOURCE,
+      grantId: "507f1f77bcf86cd799439012"
     });
 
     const identity = verifyMcpAccessToken("Bearer " + token);
@@ -55,7 +58,8 @@ describe("FinFuture MCP OAuth access tokens", () => {
       userId: "507f1f77bcf86cd799439011",
       clientId: "test-client",
       scope: MCP_SCOPE,
-      resource: "https://wrong.example/mcp"
+      resource: "https://wrong.example/mcp",
+      grantId: "507f1f77bcf86cd799439012"
     });
     expect(verifyMcpAccessToken("Bearer " + wrongResourceToken)).toBeNull();
   });

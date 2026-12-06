@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import SmartDetectionTracker from "./SmartDetectionTracker";
 import { deleteDashboardCache } from "../../lib/dashboard-cache";
 import { emitAppSignal } from "../../lib/app-signals";
+import { clearReferenceDataCache } from "../../lib/reference-data-cache";
 
 type AuthState = "checking" | "authenticated" | "unauthenticated";
 
@@ -37,16 +38,7 @@ export default function AuthShell({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    fetch("/api/user/preferences", { cache: "no-store" })
-      .then((response) => response.ok ? response.json() : null)
-      .then((data) => { if (active) setAdvancedFeatures(data?.advancedFeatures === true); })
-      .catch(() => { if (active) setAdvancedFeatures(false); });
-    return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
+useEffect(() => {
     const savedTheme = window.localStorage.getItem("finfuture_theme_v2");
     setDarkMode(savedTheme ? savedTheme === "dark" : true);
   }, []);
@@ -69,6 +61,7 @@ export default function AuthShell({ children }: { children: React.ReactNode }) {
         const data = await response.json();
         if (!active) return;
         setUsername(data.user?.username || "");
+        setAdvancedFeatures(data.user?.advancedFeatures === true);
         if (data.user?.id) window.localStorage.setItem("finfuture_user_id", data.user.id);
         setAuthState("authenticated");
       } catch {
@@ -91,6 +84,7 @@ export default function AuthShell({ children }: { children: React.ReactNode }) {
       window.localStorage.removeItem(`finfuture_dashboard_cache_v1:${userId}`);
       void deleteDashboardCache(userId).catch(() => {});
     }
+    clearReferenceDataCache();
     window.localStorage.removeItem("finfuture_user_id");
     setAuthState("unauthenticated");
     router.replace("/login");
@@ -111,10 +105,19 @@ export default function AuthShell({ children }: { children: React.ReactNode }) {
           <span>FinFuture</span>
         </Link>
         <div className="app-nav-links" aria-label="Điều hướng chính">
-          {primaryNavigation.filter((item) => advancedFeatures || !item.advanced).map((item) => {
+          {primaryNavigation.filter((item) => !item.advanced).map((item) => {
             const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
             return <Link key={item.href} href={item.href} onClick={() => emitAppSignal({ domain: "navigation", action: "opened", destination: item.href })} className={`app-nav-link ${active ? "active" : ""}`} aria-current={active ? "page" : undefined}>{item.label}</Link>;
           })}
+          {advancedFeatures && <details className="app-nav-dropdown" open={primaryNavigation.some((item) => item.advanced && pathname.startsWith(item.href))}>
+            <summary className={`app-nav-link app-nav-dropdown-trigger ${primaryNavigation.some((item) => item.advanced && pathname.startsWith(item.href)) ? "active" : ""}`}>Nâng cao <span aria-hidden="true">⌄</span></summary>
+            <div className="app-nav-dropdown-menu">
+              {primaryNavigation.filter((item) => item.advanced).map((item) => {
+                const active = pathname.startsWith(item.href);
+                return <Link key={item.href} href={item.href} onClick={() => emitAppSignal({ domain: "navigation", action: "opened", destination: item.href })} className={`app-nav-dropdown-link ${active ? "active" : ""}`} aria-current={active ? "page" : undefined}>{item.label}</Link>;
+              })}
+            </div>
+          </details>}
         </div>
         <div className="app-user">
           <span className="app-user-name">{username}</span>

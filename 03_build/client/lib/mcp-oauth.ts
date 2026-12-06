@@ -33,13 +33,15 @@ export function issueMcpAccessToken(input: {
   clientId: string;
   scope: string;
   resource: string;
+  grantId: string;
 }): string {
   return jwt.sign(
     {
       token_use: "finfuture_mcp_access",
       client_id: input.clientId,
       scope: input.scope,
-      resource: input.resource
+      resource: input.resource,
+      grant_id: input.grantId
     },
     getJwtSecret(),
     {
@@ -56,6 +58,7 @@ export type McpIdentity = {
   userId: string;
   clientId: string;
   scope: string;
+  grantId: string;
 };
 
 export function verifyMcpAccessToken(authorization: string | null): McpIdentity | null {
@@ -73,8 +76,8 @@ export function verifyMcpAccessToken(authorization: string | null): McpIdentity 
     if (payload.token_use !== "finfuture_mcp_access") return null;
     if (typeof payload.sub !== "string" || typeof payload.client_id !== "string") return null;
     if (typeof payload.scope !== "string" || !payload.scope.split(/\s+/).includes(MCP_SCOPE)) return null;
-    if (payload.resource !== MCP_RESOURCE) return null;
-    return { userId: payload.sub, clientId: payload.client_id, scope: payload.scope };
+    if (payload.resource !== MCP_RESOURCE || typeof payload.grant_id !== "string") return null;
+    return { userId: payload.sub, clientId: payload.client_id, scope: payload.scope, grantId: payload.grant_id };
   } catch {
     return null;
   }

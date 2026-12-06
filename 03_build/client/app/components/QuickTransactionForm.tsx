@@ -40,10 +40,10 @@ const money = (value: number) =>
   new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(value || 0) + " ₫";
 
 export default function QuickTransactionForm({
-  wallets, transactions, onSaved, onBatchUndone
+  wallets, monthTotals, onSaved, onBatchUndone
 }: {
   wallets: Wallet[];
-  transactions: any[];
+  monthTotals: { income: number; expense: number };
   onSaved: (transaction: any, walletId: string, amount: number, type: string) => void;
   onBatchUndone: (batchId: string, walletId: string, net: number) => void;
 }) {
@@ -303,16 +303,8 @@ export default function QuickTransactionForm({
     }
   }, [availableCategories, category]);
 
-  const today = new Date();
-  const monthTransactions = transactions.filter((item) => {
-    const transactionDate = new Date(item.date);
-    return transactionDate.getMonth() === today.getMonth() &&
-      transactionDate.getFullYear() === today.getFullYear();
-  });
-  const income = monthTransactions.filter((item) => item.type === "Income")
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  const expense = monthTransactions.filter((item) => item.type === "Expense")
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const income = Number(monthTotals.income || 0);
+  const expense = Number(monthTotals.expense || 0);
 
   async function submit(event: FormEvent) {
     event.preventDefault();

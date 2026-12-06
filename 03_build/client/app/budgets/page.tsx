@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { fetchCachedJson } from "../../lib/reference-data-cache";
 
 function toDateInputValue(date: Date) {
   const year = date.getFullYear();
@@ -29,7 +30,6 @@ export default function BudgetsPage() {
   const [budgets, setBudgets] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [wallets, setWallets] = useState<any[]>([]);
-  const [transactions, setTransactions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -44,29 +44,25 @@ export default function BudgetsPage() {
   async function loadData() {
     try {
       setError(null);
-      const [budgetsRes, categoriesRes, walletsRes, transactionsRes] = await Promise.all([
+      const [budgetsRes, categoriesRes, walletsRes] = await Promise.all([
         fetch(`/api/budgets`, {  }),
-        fetch(`/api/categories`, {  }),
-        fetch(`/api/wallets`, {  }),
-        fetch(`/api/transactions`, {  })
+        fetchCachedJson<any[]>("/api/categories").then((data) => ({ ok: true, json: async () => data })),
+        fetchCachedJson<any[]>("/api/wallets").then((data) => ({ ok: true, json: async () => data }))
       ]);
 
       if (!budgetsRes.ok) throw new Error('Failed to load budgets');
       if (!categoriesRes.ok) throw new Error('Failed to load categories');
       if (!walletsRes.ok) throw new Error('Failed to load wallets');
-      if (!transactionsRes.ok) throw new Error('Failed to load transactions');
 
-      const [budgetsData, categoriesData, walletsData, transactionsData] = await Promise.all([
+      const [budgetsData, categoriesData, walletsData] = await Promise.all([
         budgetsRes.json(),
         categoriesRes.json(),
-        walletsRes.json(),
-        transactionsRes.json()
+        walletsRes.json()
       ]);
 
       setBudgets(budgetsData);
       setCategories(categoriesData.filter((c: any) => c.type === 'Expense'));
       setWallets(walletsData);
-      setTransactions(transactionsData);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
@@ -143,16 +139,7 @@ export default function BudgetsPage() {
     const periodStart = new Date(budget.start_date);
     const periodEnd = new Date(budget.end_date);
     periodEnd.setHours(23, 59, 59, 999);
-    const spent = transactions
-      .filter(t => {
-        const transactionDate = new Date(t.date);
-        return t.category === category?.name &&
-          t.type === 'Expense' &&
-          (!budget.wallet_id || t.wallet_id === budget.wallet_id) &&
-          transactionDate >= periodStart &&
-          transactionDate <= periodEnd;
-      })
-      .reduce((sum, t) => sum + t.amount, 0);
+    const spent = Number(budget.spent || 0);
     const percentage = budget.amount > 0 ? (spent / budget.amount) * 100 : 0;
     const remaining = budget.amount - spent;
     return { ...budget, category, wallet, spent, percentage, remaining };

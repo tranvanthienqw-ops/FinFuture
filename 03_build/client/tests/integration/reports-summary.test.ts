@@ -34,13 +34,16 @@ describe("GET /api/reports/summary", () => {
 
   it("returns grouped totals and recent records for a selected range", async () => {
     authMock.mockResolvedValue("507f1f77bcf86cd799439011");
-    aggregateMock.mockResolvedValueOnce([
-      { _id: "Income", total: 1000, count: 2 },
-      { _id: "Expense", total: 400, count: 3 },
-      { _id: "Transfer", total: 250, count: 1 }
-    ]).mockResolvedValueOnce([{ _id: "Ăn uống", total: 300, count: 2 }]);
-    leanMock.mockResolvedValue([{ _id: "tx1", amount: 400, type: "Expense" }]);
-    countMock.mockResolvedValue(6);
+    aggregateMock.mockResolvedValueOnce([{
+      totals: [
+        { _id: "Income", total: 1000, count: 2 },
+        { _id: "Expense", total: 400, count: 3 },
+        { _id: "Transfer", total: 250, count: 1 }
+      ],
+      categories: [{ _id: "Ăn uống", total: 300, count: 2 }],
+      recent: [{ _id: "tx1", amount: 400, type: "Expense" }],
+      count: [{ total: 6 }]
+    }]);
     const response = await GET(new Request("http://localhost/api/reports/summary?range=month"));
     const body = await response.json();
     expect(response.status).toBe(200);
@@ -51,6 +54,6 @@ describe("GET /api/reports/summary", () => {
     expect(body.totalTransactions).toBe(6);
     expect(body.expenseByCategory[0].category).toBe("Ăn uống");
     expect(body.recentTransactions).toHaveLength(1);
-    expect(aggregateMock).toHaveBeenCalledTimes(2);
+    expect(aggregateMock).toHaveBeenCalledTimes(1);
   });
 });

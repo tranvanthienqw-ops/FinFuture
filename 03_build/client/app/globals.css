@@ -1505,3 +1505,12 @@ html.dark .ff-speak-text-inline button { background:#263d62;color:#b9d0ff; }
   .ff-management-panel form,
   .ff-management-panel .ff-management-list { grid-template-columns:minmax(0,1fr); }
 }
+.app-nav-dropdown { position:relative; }
+.app-nav-dropdown-trigger { display:flex; align-items:center; gap:7px; cursor:pointer; list-style:none; }
+.app-nav-dropdown-trigger::-webkit-details-marker { display:none; }
+.app-nav-dropdown-menu { position:absolute; top:calc(100% + 9px); left:0; z-index:60; min-width:190px; display:grid; gap:3px; padding:7px; border:1px solid #e7ebf3; border-radius:13px; background:#fff; box-shadow:0 14px 34px rgba(25,39,75,.14); }
+.app-nav-dropdown-link { padding:10px 11px; border-radius:9px; color:#68758b; font-size:13px; font-weight:650; white-space:nowrap; }
+.app-nav-dropdown-link:hover,.app-nav-dropdown-link.active { color:#3655df; background:#f2f5ff; }
+html.dark .app-nav-dropdown-menu { background:#172033; border-color:#303b51; box-shadow:0 14px 34px rgba(0,0,0,.3); }
+html.dark .app-nav-dropdown-link { color:#b8c2d5; }
+html.dark .app-nav-dropdown-link:hover,html.dark .app-nav-dropdown-link.active { color:#aabaff; background:#26324a; }

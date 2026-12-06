@@ -11,6 +11,7 @@ import Transaction from "@/models/Transaction";
 import Budget from "@/models/Budget";
 import Category from "@/models/Category";
 import SavingPlan from "@/models/SavingPlan";
+import McpAllowedUser from "@/models/McpAllowedUser";
 import { initializeWalletBalance } from "@/lib/wallet-balance";
 import {
   FINFUTURE_ORIGIN,
@@ -752,7 +753,7 @@ function authChallengeResponse(message: string) {
     {
       status: 401,
       headers: {
-        "WWW-Authenticate": `Bearer resource_metadata="${FINFUTURE_ORIGIN}/.well-known/oauth-protected-resource", scope="${MCP_SCOPE}"`,
+        "WWW-Authenticate": `Bearer resource_metadata="${FINFUTURE_ORIGIN}/.well-known/oauth-protected-resource", scope="${MCP_SCOPE} ${MCP_WRITE_SCOPE}"`,
         "Cache-Control": "no-store"
       }
     }
@@ -765,7 +766,7 @@ export async function POST(req: Request) {
 
   try {
     await dbConnect();
-    if (!mongoose.Types.ObjectId.isValid(identity.userId) || !(await User.exists({ _id: identity.userId }))) {
+    if (!mongoose.Types.ObjectId.isValid(identity.userId) || !mongoose.Types.ObjectId.isValid(identity.grantId) || !(await User.exists({ _id: identity.userId })) || !(await McpAllowedUser.exists({ _id: identity.grantId, owner_user_id: identity.userId, enabled: true }))) {
       return authChallengeResponse("The linked FinFuture account could not be found. Please reconnect.");
     }
     const server = await buildServer(identity.userId, identity.scope);

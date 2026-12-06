@@ -11,7 +11,7 @@ export async function GET() {
     }
 
     await dbConnect();
-    const user = await User.findById(userId).select("_id username email currency_preference").lean();
+    const user = await User.findById(userId).select("_id username email currency_preference advanced_features_enabled").lean();
     if (!user) {
       return NextResponse.json({ message: "Tài khoản không còn tồn tại" }, { status: 401 });
     }
@@ -21,7 +21,8 @@ export async function GET() {
         id: user._id.toString(),
         username: user.username,
         email: user.email,
-        currency_preference: user.currency_preference
+        currency_preference: user.currency_preference,
+        advancedFeatures: user.advanced_features_enabled === true
       }
     });
   } catch (error) {

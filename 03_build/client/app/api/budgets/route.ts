@@ -4,6 +4,7 @@ import { getAuthenticatedUserId } from "@/lib/auth";
 import Budget from "@/models/Budget";
 import Category from "@/models/Category";
 import Wallet from "@/models/Wallet";
+import Transaction from "@/models/Transaction";
 import mongoose from "mongoose";
 
 const periods = ["Weekly", "Monthly", "Quarterly", "Yearly"] as const;
@@ -91,11 +92,43 @@ export async function GET() {
     if (!userId) return NextResponse.json({ message: "Bạn cần đăng nhập" }, { status: 401 });
 
     await dbConnect();
-    const budgets = await Budget.find({ user_id: new mongoose.Types.ObjectId(userId) })
+    const ownerId = new mongoose.Types.ObjectId(userId);
+    const budgets = await Budget.find({ user_id: ownerId })
       .sort({ year: -1, month: -1, createdAt: -1 })
       .lean();
-
-    return NextResponse.json(budgets.map(normalizeBudget));
+    const categoryIds = [...new Set(budgets.map((budget: any) => String(budget.category_id)))];
+    const categories = await Category.find({ user_id: ownerId, _id: { $in: categoryIds } }).select("_id name").lean();
+    const categoryNames = new Map(categories.map((category: any) => [String(category._id), category.name]));
+    const budgetPipelines: Record<string, any[]> = {};
+    const validBudgets = budgets.filter((budget: any) => categoryNames.has(String(budget.category_id)));
+    validBudgets.forEach((budget: any, index: number) => {
+      const categoryName = categoryNames.get(String(budget.category_id));
+      const startDate = budget.start_date || new Date(Number(budget.year || new Date().getFullYear()), Number(budget.month || 1) - 1, 1);
+      const endDate = budget.end_date || new Date(Number(budget.year || new Date().getFullYear()), Number(budget.month || 1), 0);
+      const endOfDay = new Date(endDate);
+      endOfDay.setHours(23, 59, 59, 999);
+      const match: Record<string, any> = {
+        type: "Expense", category: categoryName,
+        date: { $gte: new Date(startDate), $lte: endOfDay }
+      };
+      if (budget.wallet_id) match.wallet_id = budget.wallet_id;
+      budgetPipelines["budget_" + index] = [
+        { $match: match },
+        { $group: { _id: null, spent: { $sum: "$amount" } } }
+      ];
+    });
+    const [spentByBudget] = validBudgets.length
+      ? await Transaction.aggregate([
+          { $match: { user_id: ownerId } },
+          { $facet: budgetPipelines }
+        ])
+      : [{}];
+    const enriched = budgets.map((budget: any) => {
+      const index = validBudgets.findIndex((item: any) => String(item._id) === String(budget._id));
+      const result = index >= 0 ? spentByBudget?.["budget_" + index]?.[0] : null;
+      return { ...normalizeBudget(budget), spent: Number(result?.spent || 0) };
+    });
+    return NextResponse.json(enriched, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("GET /api/budgets error:", error);
     return NextResponse.json({ message: "Không thể tải ngân sách" }, { status: 500 });

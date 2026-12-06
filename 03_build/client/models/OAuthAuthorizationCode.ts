@@ -4,6 +4,7 @@ export interface IOAuthAuthorizationCode extends Document {
   code_hash: string;
   client_id: string;
   user_id: mongoose.Types.ObjectId;
+  allowed_user_id: mongoose.Types.ObjectId;
   redirect_uri: string;
   code_challenge: string;
   scope: string;
@@ -16,6 +17,7 @@ const OAuthAuthorizationCodeSchema = new Schema<IOAuthAuthorizationCode>({
   code_hash: { type: String, required: true, unique: true },
   client_id: { type: String, required: true, index: true },
   user_id: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  allowed_user_id: { type: mongoose.Schema.Types.ObjectId, ref: "McpAllowedUser", required: true, index: true },
   redirect_uri: { type: String, required: true },
   code_challenge: { type: String, required: true },
   scope: { type: String, required: true },

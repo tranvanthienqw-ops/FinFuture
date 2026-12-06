@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type Transaction = {
   _id: string;
@@ -21,11 +21,37 @@ const compactMoney = (value: number) => {
 };
 const dateKey = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
 
-export default function FinanceCalendar({ transactions }: { transactions: Transaction[] }) {
+export default function FinanceCalendar({ refreshToken = 0 }: { refreshToken?: number }) {
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selectedDate, setSelectedDate] = useState(dateKey(new Date()));
-  const todayKey = dateKey(new Date());
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    const monthKey = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`;
+    fetch(`/api/dashboard/calendar?month=${monthKey}&tzOffset=${new Date().getTimezoneOffset()}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Không thể tải dữ liệu tháng này.");
+        return response.json();
+      })
+      .then((data) => {
+        if (active) setTransactions(Array.isArray(data) ? data : []);
+      })
+      .catch((error) => {
+        if (active) {
+          setTransactions([]);
+          setLoadError(error instanceof Error ? error.message : "Không thể tải dữ liệu lịch.");
+        }
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [month, refreshToken]);
+
+  const todayKey = dateKey(new Date());
   const monthTransactions = useMemo(() => transactions.filter((tx) => {
     const date = new Date(tx.date);
     return date.getFullYear() === month.getFullYear() && date.getMonth() === month.getMonth() && (tx.type === "Income" || tx.type === "Expense");
@@ -62,14 +88,13 @@ export default function FinanceCalendar({ transactions }: { transactions: Transa
   }, [month]);
 
   const selectedTransactions = useMemo(() => transactions.filter((tx) => dateKey(new Date(tx.date)) === selectedDate && (tx.type === "Income" || tx.type === "Expense")), [transactions, selectedDate]);
-  const selected = daily[selectedDate];
 
   function changeMonth(delta: number) {
     setMonth((current) => new Date(current.getFullYear(), current.getMonth() + delta, 1));
   }
 
   return (
-    <section className="ff-calendar-panel" aria-label="Lịch tài chính theo tháng">
+    <section className="ff-calendar-panel" aria-label="Lịch tài chính theo tháng" aria-busy={loading}>
       <div className="ff-calendar-heading">
         <div>
           <span className="ff-calendar-kicker">DÒNG TIỀN THEO NGÀY</span>
@@ -84,11 +109,12 @@ export default function FinanceCalendar({ transactions }: { transactions: Transa
         </div>
       </div>
 
+      {loadError && <p className="ff-calendar-empty" role="alert">{loadError}</p>}
       <div className="ff-calendar-summary">
         <div><span>Tiền vào tháng</span><strong className="income-text">+{money(totals.income)}</strong></div>
         <div><span>Tiền ra tháng</span><strong className="expense-text">−{money(totals.expense)}</strong></div>
         <div><span>Dòng tiền ròng</span><strong className={totals.net >= 0 ? "income-text" : "expense-text"}>{totals.net < 0 ? "−" : "+"}{money(Math.abs(totals.net))}</strong></div>
-        <div><span>Giao dịch</span><strong>{monthTransactions.length}</strong></div>
+        <div><span>Giao dịch</span><strong>{loading ? "…" : monthTransactions.length}</strong></div>
       </div>
 
       <div className="ff-calendar-weekdays" aria-hidden="true">
@@ -114,8 +140,8 @@ export default function FinanceCalendar({ transactions }: { transactions: Transa
       <div className="ff-calendar-legend"><span><i className="legend-income" /> Tiền vào</span><span><i className="legend-expense" /> Tiền ra</span><span>Chuyển ví không tính vào thu/chi</span></div>
 
       <div className="ff-calendar-details">
-        <div className="ff-calendar-details-heading"><h3>Giao dịch ngày {new Date(selectedDate + "T12:00:00").toLocaleDateString("vi-VN")}</h3><strong>{selectedTransactions.length} giao dịch</strong></div>
-        {selectedTransactions.length === 0 ? <p className="ff-calendar-empty">Không có giao dịch thu hoặc chi trong ngày này.</p> : selectedTransactions.map((tx) => (
+        <div className="ff-calendar-details-heading"><h3>Giao dịch ngày {new Date(selectedDate + "T12:00:00").toLocaleDateString("vi-VN")}</h3><strong>{loading ? "…" : `${selectedTransactions.length} giao dịch`}</strong></div>
+        {loading ? <p className="ff-calendar-empty">Đang tải dữ liệu tháng...</p> : selectedTransactions.length === 0 ? <p className="ff-calendar-empty">Không có giao dịch thu hoặc chi trong ngày này.</p> : selectedTransactions.map((tx) => (
           <div className="ff-calendar-transaction" key={tx._id}>
             <div><strong>{tx.category || "Giao dịch"}</strong><small>{tx.description || "Không có ghi chú"}</small></div>
             <strong className={tx.type === "Income" ? "income-text" : "expense-text"}>{tx.type === "Income" ? "+" : "−"}{money(Number(tx.amount || 0))}</strong>

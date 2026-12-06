@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { invalidateReferenceData } from "../../lib/reference-data-cache";
 
 const money = (value: number) => new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(value || 0) + " ₫";
 type Wallet = { _id: string; name: string; type: string; balance: number };
@@ -29,6 +30,7 @@ export default function DashboardManagementCards({
     try {
       const response = await fetch("/api/wallets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...walletForm, balance: Number(walletForm.balance) }) });
       const data = await response.json(); if (!response.ok) throw new Error(data.message || "Không thể tạo ví");
+      invalidateReferenceData("/api/wallets");
       onWalletsChange([...wallets, data]); setWalletForm({ name: "", type: "Bank", balance: "0" }); setOpen(null);
     } catch (e) { setError(e instanceof Error ? e.message : "Có lỗi xảy ra"); } finally { setBusy(false); }
   }
@@ -38,6 +40,7 @@ export default function DashboardManagementCards({
     try {
       const response = await fetch("/api/wallets/" + wallet._id, { method: "DELETE" });
       const data = await response.json(); if (!response.ok) throw new Error(data.message || "Không thể xoá ví");
+      invalidateReferenceData("/api/wallets");
       onWalletsChange(wallets.filter(item => item._id !== wallet._id));
     } catch (e) { setError(e instanceof Error ? e.message : "Có lỗi xảy ra"); } finally { setBusy(false); }
   }
@@ -46,6 +49,7 @@ export default function DashboardManagementCards({
     try {
       const response = await fetch("/api/categories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(categoryForm) });
       const data = await response.json(); if (!response.ok) throw new Error(data.message || "Không thể tạo danh mục");
+      invalidateReferenceData("/api/categories");
       onCategoriesChange([...categories, data]); setCategoryForm({ name: "", type: "Expense" }); setOpen(null);
     } catch (e) { setError(e instanceof Error ? e.message : "Có lỗi xảy ra"); } finally { setBusy(false); }
   }
@@ -55,6 +59,7 @@ export default function DashboardManagementCards({
     try {
       const response = await fetch("/api/categories/" + category._id, { method: "DELETE" });
       const data = await response.json(); if (!response.ok) throw new Error(data.message || "Không thể xoá danh mục");
+      invalidateReferenceData("/api/categories");
       onCategoriesChange(categories.filter(item => item._id !== category._id));
     } catch (e) { setError(e instanceof Error ? e.message : "Có lỗi xảy ra"); } finally { setBusy(false); }
   }

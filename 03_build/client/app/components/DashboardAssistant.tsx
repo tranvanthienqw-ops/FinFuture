@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { fetchCachedJson } from "../../lib/reference-data-cache";
 
 type Wallet = { _id: string; name: string; type?: string; balance: number };
 type Category = { _id?: string; name: string; type?: string };
@@ -25,10 +26,9 @@ export default function DashboardAssistant({ wallets, onSaved }: { wallets: Wall
     let cancelled = false;
     Promise.all([
       fetch("/api/user/ai-settings", { cache: "no-store" }),
-      fetch("/api/categories", { cache: "no-store" }),
-    ]).then(async ([settingsRes, categoriesRes]) => {
+      fetchCachedJson<Category[]>("/api/categories"),
+     ]).then(async ([settingsRes, categoryData]) => {
       const settings = settingsRes.ok ? await settingsRes.json() : {};
-      const categoryData = categoriesRes.ok ? await categoriesRes.json() : [];
       if (cancelled) return;
       setHasGemini(Boolean(settings.hasGeminiKey));
       setHasGroq(Boolean(settings.hasGroqKey));
