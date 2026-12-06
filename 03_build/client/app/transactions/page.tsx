@@ -50,19 +50,28 @@ export default function TransactionsPage() {
       if (fromDate) params.set("from", fromDate);
       if (toDate) params.set("to", toDate);
       if (cursor) params.set("cursor", cursor);
-      const [txRes, walletRes, categoryRes] = await Promise.all([
-        fetch(`/api/transactions?${params.toString()}`, { cache: "no-store" }),
-        fetch("/api/wallets", { cache: "no-store" }),
-        fetch("/api/categories", { cache: "no-store" }),
-      ]);
-      if (!txRes.ok || !walletRes.ok || !categoryRes.ok) throw new Error("Kh\u00f4ng th\u1ec3 t\u1ea3i l\u1ecbch s\u1eed giao d\u1ecbch.");
-      const [txPage, walletData, categoryData] = await Promise.all([txRes.json(), walletRes.json(), categoryRes.json()]);
+      const txRequest = fetch(`/api/transactions?${params.toString()}`, { cache: "no-store", signal });
+      // Reference data is stable across filters; avoid reloading it on every search.
+      const referenceRequests = !append && wallets.length === 0 && categories.length === 0
+        ? Promise.all([
+            fetch("/api/wallets", { cache: "no-store", signal }),
+            fetch("/api/categories", { cache: "no-store", signal }),
+          ])
+        : Promise.resolve(null);
+      const [txRes, references] = await Promise.all([txRequest, referenceRequests]);
+      if (!txRes.ok) throw new Error("Không thể tải lịch sử giao dịch.");
+      const txPage = await txRes.json();
       const items = Array.isArray(txPage?.items) ? txPage.items : [];
       setTransactions((current) => append ? [...current, ...items] : items);
       setNextCursor(txPage?.nextCursor || null);
       setHasMore(txPage?.hasMore === true);
-      setWallets(Array.isArray(walletData) ? walletData : []);
-      setCategories(Array.isArray(categoryData) ? categoryData : []);
+      if (references) {
+        const [walletRes, categoryRes] = references;
+        if (!walletRes.ok || !categoryRes.ok) throw new Error("Không thể tải ví và danh mục.");
+        const [walletData, categoryData] = await Promise.all([walletRes.json(), categoryRes.json()]);
+        setWallets(Array.isArray(walletData) ? walletData : []);
+        setCategories(Array.isArray(categoryData) ? categoryData : []);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "\u0110\u00e3 x\u1ea3y ra l\u1ed7i.");
     } finally {
@@ -131,7 +140,7 @@ export default function TransactionsPage() {
   const walletName = (id?: string) => wallets.find((wallet) => wallet._id === id)?.name || "Ví đã xóa";
   const today = new Date().toISOString().slice(0, 10);
 
-  if (loading) return <div className="mx-auto max-w-6xl animate-pulse space-y-4 px-4 py-8"><div className="h-8 w-40 rounded bg-gray-200" /><div className="h-24 rounded-2xl bg-gray-200" /><div className="h-64 rounded-2xl bg-gray-200" /></div>;
+  if (loading && transactions.length === 0) return <div className="mx-auto max-w-6xl animate-pulse space-y-4 px-4 py-8"><div className="h-8 w-40 rounded bg-gray-200" /><div className="h-24 rounded-2xl bg-gray-200" /><div className="h-64 rounded-2xl bg-gray-200" /></div>;
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-6">

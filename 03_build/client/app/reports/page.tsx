@@ -53,8 +53,8 @@ export default function ReportsPage() {
       </header>
 
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">{error}</div>}
-      {loading && <div className="grid grid-cols-1 gap-4 md:grid-cols-3"><div className="h-32 animate-pulse rounded-2xl bg-gray-200 dark:bg-slate-800"/><div className="h-32 animate-pulse rounded-2xl bg-gray-200 dark:bg-slate-800"/><div className="h-32 animate-pulse rounded-2xl bg-gray-200 dark:bg-slate-800"/></div>}
-      {!loading && report && <>
+      {loading && !report && <div className="grid grid-cols-1 gap-4 md:grid-cols-3"><div className="h-32 animate-pulse rounded-2xl bg-gray-200 dark:bg-slate-800"/><div className="h-32 animate-pulse rounded-2xl bg-gray-200 dark:bg-slate-800"/><div className="h-32 animate-pulse rounded-2xl bg-gray-200 dark:bg-slate-800"/></div>}
+      {report && <>
         <div className="flex items-center justify-between text-sm text-gray-500 dark:text-gray-400"><span>Đang xem: <strong className="text-gray-800 dark:text-gray-200">{labels[range]}</strong></span><span>{report.totalTransactions.toLocaleString("vi-VN")} giao dịch</span></div>
         <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <article className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900"><p className="text-sm font-medium text-gray-500 dark:text-gray-400">Tổng thu nhập</p><p className="mt-3 break-words text-2xl font-bold text-emerald-600">{money(report.income.total)}</p><p className="mt-2 text-xs text-gray-500 dark:text-gray-400">{report.income.count.toLocaleString("vi-VN")} giao dịch</p></article>
